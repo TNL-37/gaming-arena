@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import ResultModal from '../../components/ResultModal';
 
 const GRID_SIZE = 20;
 const CELL_SIZE = 20;
@@ -34,6 +35,7 @@ export default function SnakeGame() {
   const [highScore, setHighScore] = useState(() => {
     return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
   });
+  const [isNewBest, setIsNewBest] = useState(false);
   const [status, setStatus] = useState('READY'); // READY | PLAYING | PAUSED | OVER
 
   const resetGame = useCallback(() => {
@@ -42,18 +44,17 @@ export default function SnakeGame() {
     setSnake(INITIAL_SNAKE);
     setFood(spawnFood(INITIAL_SNAKE));
     setScore(0);
+    setIsNewBest(false);
     setStatus('PLAYING');
   }, []);
 
   const changeDirection = useCallback((nx, ny) => {
     const cur = dirRef.current;
-    // Prevent reversing directly into yourself
     if (cur.x + nx === 0 && cur.y + ny === 0) return;
     nextDirRef.current = { x: nx, y: ny };
     setStatus((prev) => (prev === 'READY' ? 'PLAYING' : prev));
   }, []);
 
-  // Keyboard controls (Arrow keys + WASD + Space to pause)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
@@ -73,7 +74,6 @@ export default function SnakeGame() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [changeDirection]);
 
-  // Game loop
   useEffect(() => {
     if (status !== 'PLAYING') return;
 
@@ -87,7 +87,6 @@ export default function SnakeGame() {
           y: prevSnake[0].y + dir.y,
         };
 
-        // Wall collision
         if (
           head.x < 0 ||
           head.x >= GRID_SIZE ||
@@ -98,7 +97,6 @@ export default function SnakeGame() {
           return prevSnake;
         }
 
-        // Self collision
         if (prevSnake.some((seg) => seg.x === head.x && seg.y === head.y)) {
           setStatus('OVER');
           return prevSnake;
@@ -106,12 +104,12 @@ export default function SnakeGame() {
 
         const nextSnake = [head, ...prevSnake];
 
-        // Eat food
         if (head.x === food.x && head.y === food.y) {
           setScore((s) => {
             const updated = s + 10;
             if (updated > highScore) {
               setHighScore(updated);
+              setIsNewBest(true);
               localStorage.setItem(HIGH_SCORE_KEY, String(updated));
             }
             return updated;
@@ -128,17 +126,14 @@ export default function SnakeGame() {
     return () => clearInterval(interval);
   }, [status, food, score, highScore]);
 
-  // Draw on Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
 
-    // Background
     ctx.fillStyle = '#0b1021';
     ctx.fillRect(0, 0, BOARD_PX, BOARD_PX);
 
-    // Subtle retro grid
     ctx.strokeStyle = '#162044';
     ctx.lineWidth = 1;
     for (let i = 0; i <= GRID_SIZE; i++) {
@@ -152,7 +147,6 @@ export default function SnakeGame() {
       ctx.stroke();
     }
 
-    // Food (red pixel apple)
     ctx.fillStyle = '#f43f5e';
     ctx.fillRect(
       food.x * CELL_SIZE + 2,
@@ -161,7 +155,6 @@ export default function SnakeGame() {
       CELL_SIZE - 4
     );
 
-    // Snake
     snake.forEach((seg, idx) => {
       ctx.fillStyle = idx === 0 ? '#facc15' : '#22c55e';
       ctx.fillRect(
@@ -175,7 +168,6 @@ export default function SnakeGame() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
-      {/* Scoreboard */}
       <div
         style={{
           display: 'flex',
@@ -190,7 +182,6 @@ export default function SnakeGame() {
         <span style={{ color: '#22d3ee' }}>BEST: {highScore}</span>
       </div>
 
-      {/* Canvas Wrapper */}
       <div style={{ position: 'relative', border: '4px solid #facc15', lineHeight: 0 }}>
         <canvas
           ref={canvasRef}
@@ -199,7 +190,7 @@ export default function SnakeGame() {
           style={{ maxWidth: '100%', height: 'auto', display: 'block' }}
         />
 
-        {status !== 'PLAYING' && (
+        {(status === 'READY' || status === 'PAUSED') && (
           <div
             style={{
               position: 'absolute',
@@ -214,37 +205,23 @@ export default function SnakeGame() {
               padding: '16px',
             }}
           >
-            <div
-              style={{
-                fontFamily: 'var(--font-pixel)',
-                fontSize: '16px',
-                color: status === 'OVER' ? '#f43f5e' : '#facc15',
-              }}
-            >
-              {status === 'READY' && 'PRESS START'}
-              {status === 'PAUSED' && 'PAUSED'}
-              {status === 'OVER' && 'GAME OVER'}
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '16px', color: '#facc15' }}>
+              {status === 'READY' ? 'PRESS START' : 'PAUSED'}
             </div>
             <button
               className="pixel-btn"
               style={{ width: 'auto', '--card-color': '#facc15' }}
-              onClick={() =>
-                status === 'PAUSED' ? setStatus('PLAYING') : resetGame()
-              }
+              onClick={() => (status === 'PAUSED' ? setStatus('PLAYING') : resetGame())}
             >
-              {status === 'PAUSED' ? 'RESUME' : status === 'OVER' ? 'PLAY AGAIN' : 'START GAME'}
+              {status === 'PAUSED' ? 'RESUME' : 'START GAME'}
             </button>
           </div>
         )}
       </div>
 
-      {/* Action + Mobile D-Pad */}
       <div style={{ display: 'flex', gap: '12px' }}>
         {status === 'PLAYING' && (
-          <button
-            className="pixel-tab"
-            onClick={() => setStatus('PAUSED')}
-          >
+          <button className="pixel-tab" onClick={() => setStatus('PAUSED')}>
             PAUSE
           </button>
         )}
@@ -253,7 +230,6 @@ export default function SnakeGame() {
         </button>
       </div>
 
-      {/* Touch D-Pad for Mobile */}
       <div
         style={{
           display: 'grid',
@@ -269,6 +245,16 @@ export default function SnakeGame() {
         <button className="pixel-tab" onClick={() => changeDirection(0, 1)}>▼</button>
         <button className="pixel-tab" onClick={() => changeDirection(1, 0)}>▶</button>
       </div>
+
+      {status === 'OVER' && (
+        <ResultModal
+          type={isNewBest ? 'win' : 'lose'}
+          title={isNewBest ? 'NEW HIGH SCORE!' : 'GAME OVER'}
+          subtitle={`SCORE: ${score} • BEST: ${highScore}`}
+          accentColor="#facc15"
+          onPlayAgain={resetGame}
+        />
+      )}
     </div>
   );
 }

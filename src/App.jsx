@@ -2,6 +2,12 @@ import { useState } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import SnakeGame from './games/snake/SnakeGame';
+import Game2048 from './games/game2048/Game2048';
+import MinesweeperGame from './games/minesweeper/MinesweeperGame';
+import SudokuGame from './games/sudoku/SudokuGame';
+import SolitaireGame from './games/solitaire/SolitaireGame';
+import LudoGame from './games/ludo/LudoGame';
+import DotsAndBoxesGame from './games/dots-and-boxes/DotsAndBoxesGame';
 
 const GAMES = [
   {
@@ -31,7 +37,7 @@ const GAMES = [
     icon: '🔢',
     color: '#f43f5e',
     instructions: [
-      'Use Arrow Keys or swipe to slide all tiles in one direction.',
+      'Use Arrow Keys, W A S D, swipe, or the D-Pad to slide all tiles.',
       'When two tiles with the same number collide, they merge into one.',
       'Keep merging tiles to reach the 2048 tile.',
       'Game ends when the board is full and no moves remain.',
@@ -47,9 +53,9 @@ const GAMES = [
     icon: '💣',
     color: '#22d3ee',
     instructions: [
-      'Left-click a tile to reveal it.',
+      'Left-click a tile to reveal it. Your first click is always safe.',
       'Numbers show how many mines are in the 8 surrounding tiles.',
-      'Right-click (or toggle Flag mode) to mark suspected mines.',
+      'Right-click (or toggle FLAG MODE) to mark suspected mines.',
       'Reveal all safe tiles without detonating a mine to win.',
     ],
   },
@@ -65,7 +71,8 @@ const GAMES = [
     instructions: [
       'Fill every empty cell with a number from 1 to 9.',
       'Each row, column, and 3x3 box must contain 1–9 with no repeats.',
-      'Click a cell and type a number (or use the number pad).',
+      'Click a cell and type a number (or use the on-screen number pad).',
+      'Use HINT if you get stuck on a cell.',
     ],
   },
   {
@@ -80,6 +87,7 @@ const GAMES = [
     instructions: [
       'Build the 4 foundation piles up by suit from Ace to King.',
       'Stack tableau columns in descending order with alternating colors.',
+      'Click a card to select it, then click a destination column or foundation.',
       'Click the stock pile to draw new cards when stuck.',
     ],
   },
@@ -93,9 +101,10 @@ const GAMES = [
     icon: '🎲',
     color: '#3b82f6',
     instructions: [
+      'Choose 2–4 players, customize names, and toggle Human or Bot.',
       'Roll a 6 to move a token out of your home yard onto the board.',
-      'Take turns rolling the dice and moving tokens clockwise.',
-      'Landing on an opponent sends their token back to their yard.',
+      'Landing on an opponent on a non-safe tile sends them back to their yard.',
+      'Rolling a 6, capturing a token, or reaching home grants an extra turn.',
       'First player to get all 4 tokens into the center home wins!',
     ],
   },
@@ -103,13 +112,14 @@ const GAMES = [
     id: 'dots-and-boxes',
     title: 'DOTS & BOXES',
     mode: 'multi',
-    players: 'MULTIPLAYER • 2P',
+    players: 'MULTIPLAYER • 2-4P',
     cost: 150,
     desc: 'Draw lines, complete boxes, claim the board.',
     icon: '✏️',
     color: '#ec4899',
     instructions: [
-      'Players take turns clicking between two adjacent dots to draw a line.',
+      'Choose 2–4 players, grid size, custom names, and Human or Bot.',
+      'Take turns clicking between two adjacent dots to draw a line.',
       'Completing the 4th side of a box claims it and grants an extra turn.',
       'Player with the most boxes when the grid is full wins!',
     ],
@@ -203,22 +213,13 @@ function GameShell({ game }) {
 
   const renderGame = () => {
     if (game.id === 'snake') return <SnakeGame />;
-    return (
-      <>
-        <p
-          style={{
-            fontFamily: 'var(--font-pixel)',
-            fontSize: '13px',
-            color: game.color,
-          }}
-        >
-          LOADING {game.title}...
-        </p>
-        <p style={{ marginTop: '14px', color: 'var(--text-muted)' }}>
-          Coming up next!
-        </p>
-      </>
-    );
+    if (game.id === '2048') return <Game2048 />;
+    if (game.id === 'minesweeper') return <MinesweeperGame />;
+    if (game.id === 'sudoku') return <SudokuGame />;
+    if (game.id === 'solitaire') return <SolitaireGame />;
+    if (game.id === 'ludo') return <LudoGame />;
+    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame />;
+    return null;
   };
 
   return (
