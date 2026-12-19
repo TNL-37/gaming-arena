@@ -1,122 +1,355 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState } from 'react';
+import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
+import { useCoinWallet } from './useCoinWallet';
+import SnakeGame from './games/snake/SnakeGame';
 
-function App() {
-  const [count, setCount] = useState(0)
+const GAMES = [
+  {
+    id: 'snake',
+    title: 'SNAKE',
+    mode: 'single',
+    players: '1 PLAYER',
+    cost: 50,
+    desc: 'Eat apples, grow longer, and avoid walls.',
+    icon: '🐍',
+    color: '#facc15',
+    instructions: [
+      'Use Arrow Keys or W A S D (or the on-screen D-Pad) to steer the snake.',
+      'Eat red apples to score +10 points and grow longer.',
+      'Speed increases as your score climbs.',
+      'Press Spacebar or PAUSE to pause anytime.',
+      'Avoid hitting the walls or your own tail!',
+    ],
+  },
+  {
+    id: '2048',
+    title: '2048',
+    mode: 'single',
+    players: '1 PLAYER',
+    cost: 50,
+    desc: 'Slide and merge numbered tiles to reach 2048.',
+    icon: '🔢',
+    color: '#f43f5e',
+    instructions: [
+      'Use Arrow Keys or swipe to slide all tiles in one direction.',
+      'When two tiles with the same number collide, they merge into one.',
+      'Keep merging tiles to reach the 2048 tile.',
+      'Game ends when the board is full and no moves remain.',
+    ],
+  },
+  {
+    id: 'minesweeper',
+    title: 'MINESWEEPER',
+    mode: 'single',
+    players: '1 PLAYER',
+    cost: 100,
+    desc: 'Clear the grid using number clues. Dodge mines.',
+    icon: '💣',
+    color: '#22d3ee',
+    instructions: [
+      'Left-click a tile to reveal it.',
+      'Numbers show how many mines are in the 8 surrounding tiles.',
+      'Right-click (or toggle Flag mode) to mark suspected mines.',
+      'Reveal all safe tiles without detonating a mine to win.',
+    ],
+  },
+  {
+    id: 'sudoku',
+    title: 'SUDOKU',
+    mode: 'single',
+    players: '1 PLAYER',
+    cost: 100,
+    desc: 'Fill the 9x9 grid with digits 1 through 9.',
+    icon: '🧩',
+    color: '#a855f7',
+    instructions: [
+      'Fill every empty cell with a number from 1 to 9.',
+      'Each row, column, and 3x3 box must contain 1–9 with no repeats.',
+      'Click a cell and type a number (or use the number pad).',
+    ],
+  },
+  {
+    id: 'solitaire',
+    title: 'SOLITAIRE',
+    mode: 'single',
+    players: '1 PLAYER',
+    cost: 100,
+    desc: 'Classic Klondike card game. Stack all 4 suits.',
+    icon: '🃏',
+    color: '#22c55e',
+    instructions: [
+      'Build the 4 foundation piles up by suit from Ace to King.',
+      'Stack tableau columns in descending order with alternating colors.',
+      'Click the stock pile to draw new cards when stuck.',
+    ],
+  },
+  {
+    id: 'ludo',
+    title: 'LUDO',
+    mode: 'multi',
+    players: 'MULTIPLAYER • 2-4P',
+    cost: 200,
+    desc: 'Roll the dice and race your tokens home.',
+    icon: '🎲',
+    color: '#3b82f6',
+    instructions: [
+      'Roll a 6 to move a token out of your home yard onto the board.',
+      'Take turns rolling the dice and moving tokens clockwise.',
+      'Landing on an opponent sends their token back to their yard.',
+      'First player to get all 4 tokens into the center home wins!',
+    ],
+  },
+  {
+    id: 'dots-and-boxes',
+    title: 'DOTS & BOXES',
+    mode: 'multi',
+    players: 'MULTIPLAYER • 2P',
+    cost: 150,
+    desc: 'Draw lines, complete boxes, claim the board.',
+    icon: '✏️',
+    color: '#ec4899',
+    instructions: [
+      'Players take turns clicking between two adjacent dots to draw a line.',
+      'Completing the 4th side of a box claims it and grants an extra turn.',
+      'Player with the most boxes when the grid is full wins!',
+    ],
+  },
+];
+
+function HomeHub({ coins, spendCoins }) {
+  const [filter, setFilter] = useState('all');
+  const navigate = useNavigate();
+
+  const visibleGames =
+    filter === 'all' ? GAMES : GAMES.filter((g) => g.mode === filter);
+
+  const handlePlay = (game) => {
+    if (coins < game.cost) return;
+    const ok = spendCoins(game.cost);
+    if (ok) {
+      navigate(`/${game.id}`);
+    }
+  };
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <main className="arena-container">
+      <header className="hero-banner">
+        <div className="hero-kicker">★ ARCADE ★</div>
+        <h1 className="hero-title">GAMING ARENA</h1>
+        <div className="hero-subtitle">
+          7 CLASSIC GAMES • 100% OFFLINE • PASS &amp; PLAY
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
+      </header>
+
+      <div className="filter-bar">
         <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+          className={`pixel-tab ${filter === 'all' ? 'active' : ''}`}
+          onClick={() => setFilter('all')}
         >
-          Count is {count}
+          ALL GAMES (7)
         </button>
+        <button
+          className={`pixel-tab ${filter === 'single' ? 'active' : ''}`}
+          onClick={() => setFilter('single')}
+        >
+          SINGLE PLAYER (5)
+        </button>
+        <button
+          className={`pixel-tab ${filter === 'multi' ? 'active' : ''}`}
+          onClick={() => setFilter('multi')}
+        >
+          MULTIPLAYER (2)
+        </button>
+      </div>
+
+      <section className="games-grid">
+        {visibleGames.map((game) => {
+          const canAfford = coins >= game.cost;
+          return (
+            <div
+              key={game.id}
+              className="game-card"
+              style={{ '--card-color': game.color }}
+            >
+              <div className="game-icon">{game.icon}</div>
+              <h2 className="game-title">{game.title}</h2>
+              <div className="game-meta">
+                {game.players} • 🪙 {game.cost}
+              </div>
+              <p className="game-desc">{game.desc}</p>
+              <button
+                className="pixel-btn"
+                disabled={!canAfford}
+                onClick={() => handlePlay(game)}
+                style={{
+                  opacity: canAfford ? 1 : 0.45,
+                  cursor: canAfford ? 'pointer' : 'not-allowed',
+                }}
+              >
+                {canAfford
+                  ? `INSERT ${game.cost} COINS / PLAY`
+                  : `NEED ${game.cost} COINS`}
+              </button>
+            </div>
+          );
+        })}
       </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+    </main>
+  );
 }
 
-export default App
+function GameShell({ game }) {
+  const [showHelp, setShowHelp] = useState(false);
+
+  const renderGame = () => {
+    if (game.id === 'snake') return <SnakeGame />;
+    return (
+      <>
+        <p
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '13px',
+            color: game.color,
+          }}
+        >
+          LOADING {game.title}...
+        </p>
+        <p style={{ marginTop: '14px', color: 'var(--text-muted)' }}>
+          Coming up next!
+        </p>
+      </>
+    );
+  };
+
+  return (
+    <div className="game-page">
+      <div className="game-page-header">
+        <Link to="/" className="back-btn">
+          ← BACK TO ARENA
+        </Link>
+        <h1 className="game-page-title" style={{ color: game.color }}>
+          {game.icon} {game.title}
+        </h1>
+        <button
+          className="pixel-tab"
+          style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+          onClick={() => setShowHelp(true)}
+        >
+          ? HOW TO PLAY
+        </button>
+      </div>
+
+      <div className="game-stage">{renderGame()}</div>
+
+      {showHelp && (
+        <div
+          onClick={() => setShowHelp(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(6, 10, 24, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'relative',
+              background: '#131b36',
+              border: `4px solid ${game.color}`,
+              boxShadow: '0 10px 0 rgba(0,0,0,0.65)',
+              maxWidth: '480px',
+              width: '100%',
+              padding: '28px 24px 24px',
+            }}
+          >
+            <button
+              aria-label="Close instructions"
+              onClick={() => setShowHelp(false)}
+              style={{
+                position: 'absolute',
+                top: '12px',
+                right: '12px',
+                background: '#f43f5e',
+                color: '#fff',
+                border: '3px solid #000',
+                fontFamily: 'var(--font-pixel)',
+                fontSize: '12px',
+                width: '34px',
+                height: '34px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              ✕
+            </button>
+
+            <h2
+              style={{
+                fontFamily: 'var(--font-pixel)',
+                fontSize: '14px',
+                color: game.color,
+                marginBottom: '18px',
+                paddingRight: '36px',
+              }}
+            >
+              HOW TO PLAY {game.title}
+            </h2>
+
+            <ul
+              style={{
+                listStyle: 'square',
+                paddingLeft: '20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                color: '#e2e8f0',
+                fontSize: '21px',
+                lineHeight: 1.35,
+              }}
+            >
+              {game.instructions.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  const { coins, maxCoins, nextRefillText, spendCoins } = useCoinWallet();
+
+  return (
+    <BrowserRouter>
+      <nav className="arcade-topbar">
+        <Link to="/" className="topbar-left">
+          🪙 {coins} / {maxCoins} • {nextRefillText}
+        </Link>
+        <span className="topbar-badge">OFFLINE MODE</span>
+      </nav>
+
+      <Routes>
+        <Route
+          path="/"
+          element={<HomeHub coins={coins} spendCoins={spendCoins} />}
+        />
+        {GAMES.map((game) => (
+          <Route
+            key={game.id}
+            path={`/${game.id}`}
+            element={<GameShell game={game} />}
+          />
+        ))}
+      </Routes>
+    </BrowserRouter>
+  );
+}
