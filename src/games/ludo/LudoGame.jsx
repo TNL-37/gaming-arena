@@ -1,43 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
-
-const PLAYER_SLOTS = [
-  { id: 0, defaultName: 'RED', color: '#f43f5e', startIdx: 0 },
-  { id: 1, defaultName: 'GREEN', color: '#22c55e', startIdx: 13 },
-  { id: 2, defaultName: 'YELLOW', color: '#facc15', startIdx: 26 },
-  { id: 3, defaultName: 'BLUE', color: '#3b82f6', startIdx: 39 },
-];
-
-const OUTER_TRACK = [
-  [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
-  [5, 6], [4, 6], [3, 6], [2, 6], [1, 6], [0, 6],
-  [0, 7], [0, 8],
-  [1, 8], [2, 8], [3, 8], [4, 8], [5, 8],
-  [6, 9], [6, 10], [6, 11], [6, 12], [6, 13], [6, 14],
-  [7, 14], [8, 14],
-  [8, 13], [8, 12], [8, 11], [8, 10], [8, 9],
-  [9, 8], [10, 8], [11, 8], [12, 8], [13, 8], [14, 8],
-  [14, 7], [14, 6],
-  [13, 6], [12, 6], [11, 6], [10, 6], [9, 6],
-  [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
-  [7, 0], [6, 0],
-];
-
-const HOME_PATHS = {
-  0: [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5]],
-  1: [[1, 7], [2, 7], [3, 7], [4, 7], [5, 7]],
-  2: [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9]],
-  3: [[13, 7], [12, 7], [11, 7], [10, 7], [9, 7]],
-};
-
-const YARD_SPOTS = {
-  0: [[2, 2], [2, 3], [3, 2], [3, 3]],
-  1: [[2, 11], [2, 12], [3, 11], [3, 12]],
-  2: [[11, 11], [11, 12], [12, 11], [12, 12]],
-  3: [[11, 2], [11, 3], [12, 2], [12, 3]],
-};
-
-const SAFE_GLOBAL_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+import {
+  PLAYER_SLOTS,
+  getTokenCoord,
+  getMovableTokens,
+  applyTokenMove,
+  chooseBestBotToken,
+  getLudoRankings,
+} from './ludoEngine';
 
 const DICE_PIPS = {
   1: [4],
@@ -72,7 +42,6 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
         gap: '4px',
         cursor: disabled ? 'default' : 'pointer',
         animation: rolling ? 'ludoDiceShake 0.14s infinite' : 'none',
-        transition: 'transform 0.1s ease',
       }}
     >
       {Array.from({ length: 9 }).map((_, idx) => (
@@ -91,91 +60,8 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
   );
 }
 
-function getTokenCoord(slotId, step, tokenIdx) {
-  if (step === -1) return YARD_SPOTS[slotId][tokenIdx];
-  if (step >= 0 && step <= 50) {
-    const globalIdx = (PLAYER_SLOTS[slotId].startIdx + step) % 52;
-    return OUTER_TRACK[globalIdx];
-  }
-  if (step >= 51 && step <= 55) {
-    return HOME_PATHS[slotId][step - 51];
-  }
-  return [7, 7];
-}
-
-function getMovableTokens(tokens, dice) {
-  const movable = [];
-  tokens.forEach((step, idx) => {
-    if (step === -1 && dice === 6) movable.push(idx);
-    else if (step >= 0 && step + dice <= 56) movable.push(idx);
-  });
-  return movable;
-}
-
-// Heuristic scoring for Ludo Bot AI: captures, safe tiles, home entry, escaping danger
-function chooseBestBotToken(players, turnIdx, movable, dice) {
-  const current = players[turnIdx];
-  const myStart = PLAYER_SLOTS[current.slotId].startIdx;
-
-  // Collect all opponent outer-track positions
-  const oppGlobals = [];
-  players.forEach((opp, oIdx) => {
-    if (oIdx === turnIdx) return;
-    const oppStart = PLAYER_SLOTS[opp.slotId].startIdx;
-    opp.tokens.forEach((step) => {
-      if (step >= 0 && step <= 50) {
-        oppGlobals.push((oppStart + step) % 52);
-      }
-    });
-  });
-
-  let bestIdx = movable[0];
-  let bestScore = -Infinity;
-
-  for (const idx of movable) {
-    const st = current.tokens[idx];
-    const newStep = st === -1 ? 0 : st + dice;
-    let score = newStep * 0.5;
-
-    if (newStep === 56) score += 150; // Finish token
-    if (st === -1) score += 55; // Bring token out of yard
-    if (st <= 50 && newStep >= 51) score += 90; // Enter safe home stretch
-
-    // Check current position safety / danger
-    if (st >= 0 && st <= 50) {
-      const curGlobal = (myStart + st) % 52;
-      if (SAFE_GLOBAL_INDICES.has(curGlobal)) {
-        score -= 25; // Prefer staying on a safe tile unless there's a strong reason
-      } else {
-        const inDanger = oppGlobals.some((og) => {
-          const dist = (curGlobal - og + 52) % 52;
-          return dist >= 1 && dist <= 6;
-        });
-        if (inDanger) score += 45; // Escape nearby opponent
-      }
-    }
-
-    // Check destination tile for capture or safety
-    if (newStep >= 0 && newStep <= 50) {
-      const newGlobal = (myStart + newStep) % 52;
-      if (SAFE_GLOBAL_INDICES.has(newGlobal)) {
-        score += 60; // Land on safe tile
-      } else if (oppGlobals.includes(newGlobal)) {
-        score += 130; // Capture opponent
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = idx;
-    }
-  }
-
-  return bestIdx;
-}
-
 export default function LudoGame() {
-  const [phase, setPhase] = useState('SETUP'); // SETUP | PLAYING | OVER
+  const [phase, setPhase] = useState('SETUP');
   const [playerCount, setPlayerCount] = useState(2);
   const [configs, setConfigs] = useState(
     PLAYER_SLOTS.map((s, i) => ({
@@ -231,48 +117,21 @@ export default function LudoGame() {
 
   const moveToken = useCallback(
     (tokenIdx, rolledValue) => {
-      const current = players[turnIdx];
-      const step = current.tokens[tokenIdx];
-      const newStep = step === -1 ? 0 : step + rolledValue;
-      let captured = false;
-
-      const nextPlayers = players.map((p, pIdx) => {
-        if (pIdx === turnIdx) {
-          const updatedTokens = [...p.tokens];
-          updatedTokens[tokenIdx] = newStep;
-          return { ...p, tokens: updatedTokens };
-        }
-        return { ...p, tokens: [...p.tokens] };
-      });
-
-      if (newStep >= 0 && newStep <= 50) {
-        const myGlobal = (PLAYER_SLOTS[current.slotId].startIdx + newStep) % 52;
-        if (!SAFE_GLOBAL_INDICES.has(myGlobal)) {
-          nextPlayers.forEach((opp, oIdx) => {
-            if (oIdx === turnIdx) return;
-            opp.tokens = opp.tokens.map((oppStep) => {
-              if (oppStep >= 0 && oppStep <= 50) {
-                const oppGlobal = (PLAYER_SLOTS[opp.slotId].startIdx + oppStep) % 52;
-                if (oppGlobal === myGlobal) {
-                  captured = true;
-                  return -1;
-                }
-              }
-              return oppStep;
-            });
-          });
-        }
-      }
-
+      const { nextPlayers, won, extraTurn } = applyTokenMove(
+        players,
+        turnIdx,
+        tokenIdx,
+        rolledValue
+      );
       setPlayers(nextPlayers);
 
-      if (nextPlayers[turnIdx].tokens.every((t) => t === 56)) {
+      if (won) {
         setPhase('OVER');
         setMessage(`🏆 ${nextPlayers[turnIdx].name} WINS!`);
         return;
       }
 
-      advanceTurn(nextPlayers, rolledValue === 6 || captured || newStep === 56);
+      advanceTurn(nextPlayers, extraTurn);
     },
     [players, turnIdx, advanceTurn]
   );
@@ -298,9 +157,7 @@ export default function LudoGame() {
         const movable = getMovableTokens(current.tokens, finalRoll);
         if (movable.length === 0) {
           setMessage(`${current.name} ROLLED ${finalRoll} — NO MOVES!`);
-          setTimeout(() => {
-            advanceTurn(players, false);
-          }, 750);
+          setTimeout(() => advanceTurn(players, false), 750);
         } else if (movable.length === 1 && !current.isBot) {
           setMessage(`${current.name} ROLLED ${finalRoll}!`);
           setTimeout(() => moveToken(movable[0], finalRoll), 350);
@@ -337,7 +194,6 @@ export default function LudoGame() {
         <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '14px', color: '#3b82f6' }}>
           LUDO MATCH SETUP
         </h2>
-
         <div style={{ display: 'flex', gap: '10px' }}>
           {[2, 3, 4].map((cnt) => (
             <button
@@ -349,7 +205,6 @@ export default function LudoGame() {
             </button>
           ))}
         </div>
-
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
           {activeSlots.map((slotId) => {
             const cfg = configs[slotId];
@@ -399,7 +254,6 @@ export default function LudoGame() {
             );
           })}
         </div>
-
         <button className="pixel-btn" style={{ '--card-color': '#3b82f6' }} onClick={startGame}>
           START LUDO MATCH
         </button>
@@ -409,6 +263,7 @@ export default function LudoGame() {
 
   const currentPlayer = players[turnIdx];
   const movable = dice ? getMovableTokens(currentPlayer.tokens, dice) : [];
+  const rankings = getLudoRankings(players);
 
   const tokenMap = {};
   players.forEach((p, pIdx) => {
@@ -419,22 +274,6 @@ export default function LudoGame() {
       tokenMap[key].push({ pIdx, tIdx, color: p.color });
     });
   });
-
-  const rankings = [...players]
-    .sort((a, b) => {
-      const aHome = a.tokens.filter((t) => t === 56).length;
-      const bHome = b.tokens.filter((t) => t === 56).length;
-      if (bHome !== aHome) return bHome - aHome;
-      const aProg = a.tokens.reduce((s, t) => s + Math.max(0, t), 0);
-      const bProg = b.tokens.reduce((s, t) => s + Math.max(0, t), 0);
-      return bProg - aProg;
-    })
-    .map((p) => ({
-      name: p.name,
-      color: p.color,
-      isBot: p.isBot,
-      detail: `${p.tokens.filter((t) => t === 56).length}/4 HOME`,
-    }));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
@@ -541,17 +380,10 @@ export default function LudoGame() {
               disabled={dice !== null || isRolling || currentPlayer.isBot}
               onClick={handleRoll}
             >
-              {isRolling
-                ? 'ROLLING...'
-                : currentPlayer.isBot
-                ? 'BOT TURN'
-                : dice
-                ? 'PICK TOKEN'
-                : 'ROLL DICE'}
+              {isRolling ? 'ROLLING...' : currentPlayer.isBot ? 'BOT TURN' : dice ? 'PICK TOKEN' : 'ROLL DICE'}
             </button>
           </div>
         )}
-
         <button className="pixel-tab" onClick={() => setPhase('SETUP')}>
           CHANGE PLAYERS
         </button>
