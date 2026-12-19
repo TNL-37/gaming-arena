@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
-
-const DIFFICULTIES = {
-  EASY: { rows: 9, cols: 9, mines: 10, cellPx: 36 },
-  MEDIUM: { rows: 12, cols: 12, mines: 22, cellPx: 30 },
-  HARD: { rows: 16, cols: 16, mines: 40, cellPx: 26 },
-};
+import {
+  DIFFICULTIES,
+  createEmptyGrid,
+  placeMines,
+  floodReveal,
+  isBoardCleared,
+} from './minesweeperEngine';
 
 const NUM_COLORS = {
   1: '#22d3ee',
@@ -17,85 +18,6 @@ const NUM_COLORS = {
   7: '#fb923c',
   8: '#e2e8f0',
 };
-
-function createEmptyGrid(rows, cols) {
-  return Array.from({ length: rows }, () =>
-    Array.from({ length: cols }, () => ({
-      isMine: false,
-      isRevealed: false,
-      isFlagged: false,
-      adjacent: 0,
-    }))
-  );
-}
-
-function getNeighbors(r, c, rows, cols) {
-  const res = [];
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      if (dr === 0 && dc === 0) continue;
-      const nr = r + dr;
-      const nc = c + dc;
-      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
-        res.push([nr, nc]);
-      }
-    }
-  }
-  return res;
-}
-
-function placeMines(rows, cols, mineCount, safeR, safeC) {
-  const grid = createEmptyGrid(rows, cols);
-  const safeSet = new Set([`${safeR},${safeC}`]);
-  for (const [nr, nc] of getNeighbors(safeR, safeC, rows, cols)) {
-    safeSet.add(`${nr},${nc}`);
-  }
-
-  let placed = 0;
-  while (placed < mineCount) {
-    const r = Math.floor(Math.random() * rows);
-    const c = Math.floor(Math.random() * cols);
-    if (!grid[r][c].isMine && !safeSet.has(`${r},${c}`)) {
-      grid[r][c].isMine = true;
-      placed++;
-    }
-  }
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      if (grid[r][c].isMine) continue;
-      let count = 0;
-      for (const [nr, nc] of getNeighbors(r, c, rows, cols)) {
-        if (grid[nr][nc].isMine) count++;
-      }
-      grid[r][c].adjacent = count;
-    }
-  }
-
-  return grid;
-}
-
-function floodReveal(grid, startR, startC, rows, cols) {
-  const next = grid.map((row) => row.map((cell) => ({ ...cell })));
-  const queue = [[startR, startC]];
-
-  while (queue.length > 0) {
-    const [r, c] = queue.shift();
-    const cell = next[r][c];
-    if (cell.isRevealed || cell.isFlagged) continue;
-    cell.isRevealed = true;
-
-    if (cell.adjacent === 0 && !cell.isMine) {
-      for (const [nr, nc] of getNeighbors(r, c, rows, cols)) {
-        if (!next[nr][nc].isRevealed && !next[nr][nc].isFlagged) {
-          queue.push([nr, nc]);
-        }
-      }
-    }
-  }
-
-  return next;
-}
 
 export default function MinesweeperGame() {
   const [difficulty, setDifficulty] = useState('EASY');
@@ -168,10 +90,7 @@ export default function MinesweeperGame() {
     const updated = floodReveal(currentGrid, r, c, rows, cols);
     setGrid(updated);
 
-    const unrevealedSafe = updated
-      .flat()
-      .filter((cell) => !cell.isMine && !cell.isRevealed).length;
-    if (unrevealedSafe === 0) {
+    if (isBoardCleared(updated)) {
       setStatus('WON');
     }
   };

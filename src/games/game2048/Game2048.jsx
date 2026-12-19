@@ -1,7 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
+import {
+  initBoard,
+  addRandomTile,
+  moveBoard,
+  canMove,
+  has2048,
+} from './game2048Engine';
 
-const GRID_SIZE = 4;
 const HIGH_SCORE_KEY = 'gaming_arena_2048_highscore';
 
 const TILE_COLORS = {
@@ -19,91 +25,8 @@ const TILE_COLORS = {
   2048: { bg: '#a855f7', text: '#ffffff' },
 };
 
-function createEmptyBoard() {
-  return Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(0));
-}
-
-function addRandomTile(board) {
-  const empty = [];
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if (board[r][c] === 0) empty.push([r, c]);
-    }
-  }
-  if (empty.length === 0) return board;
-  const [r, c] = empty[Math.floor(Math.random() * empty.length)];
-  const next = board.map((row) => [...row]);
-  next[r][c] = Math.random() < 0.9 ? 2 : 4;
-  return next;
-}
-
-function initBoard() {
-  return addRandomTile(addRandomTile(createEmptyBoard()));
-}
-
-function slideAndMergeRow(row) {
-  const nonZero = row.filter((v) => v !== 0);
-  const merged = [];
-  let gained = 0;
-
-  for (let i = 0; i < nonZero.length; i++) {
-    if (i + 1 < nonZero.length && nonZero[i] === nonZero[i + 1]) {
-      const val = nonZero[i] * 2;
-      merged.push(val);
-      gained += val;
-      i++;
-    } else {
-      merged.push(nonZero[i]);
-    }
-  }
-
-  while (merged.length < GRID_SIZE) merged.push(0);
-  return { row: merged, gained };
-}
-
-function rotateClockwise(board) {
-  return board[0].map((_, c) => board.map((row) => row[c]).reverse());
-}
-
-function moveBoard(board, direction) {
-  let rotated = board.map((r) => [...r]);
-  const rotations = { left: 0, down: 1, right: 2, up: 3 }[direction];
-  for (let i = 0; i < rotations; i++) rotated = rotateClockwise(rotated);
-
-  let totalGained = 0;
-  let moved = false;
-  const next = rotated.map((row) => {
-    const { row: newRow, gained } = slideAndMergeRow(row);
-    totalGained += gained;
-    if (newRow.some((val, idx) => val !== row[idx])) moved = true;
-    return newRow;
-  });
-
-  let restored = next;
-  for (let i = 0; i < (4 - rotations) % 4; i++) {
-    restored = rotateClockwise(restored);
-  }
-
-  return { board: restored, gained: totalGained, moved };
-}
-
-function canMove(board) {
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if (board[r][c] === 0) return true;
-      if (c + 1 < GRID_SIZE && board[r][c] === board[r][c + 1]) return true;
-      if (r + 1 < GRID_SIZE && board[r][c] === board[r + 1][c]) return true;
-    }
-  }
-  return false;
-}
-
-function has2048(board) {
-  return board.some((row) => row.some((val) => val >= 2048));
-}
-
 export default function Game2048() {
-  const [board, setBoard] = useState(initBoard);
+  const [board, setBoard] = useState(() => initBoard());
   const [score, setScore] = useState(0);
   const [highScore, setHighScore] = useState(() => {
     return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;

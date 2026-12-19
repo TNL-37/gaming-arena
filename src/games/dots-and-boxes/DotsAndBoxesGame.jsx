@@ -1,68 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
-
-const DEFAULT_PLAYERS = [
-  { name: 'PLAYER 1', color: '#ec4899', isBot: false },
-  { name: 'PLAYER 2', color: '#22d3ee', isBot: true },
-  { name: 'PLAYER 3', color: '#facc15', isBot: true },
-  { name: 'PLAYER 4', color: '#22c55e', isBot: true },
-];
-
-const BOARD_SIZES = [
-  { label: 'MEDIUM (5x5)', size: 5, boxPx: 46, dotPx: 12 },
-  { label: 'LARGE (7x7)', size: 7, boxPx: 38, dotPx: 10 },
-  { label: 'MEGA (9x9)', size: 9, boxPx: 30, dotPx: 9 },
-];
-
-function createBoardState(size) {
-  return {
-    hLines: Array.from({ length: size + 1 }, () => Array(size).fill(null)),
-    vLines: Array.from({ length: size }, () => Array(size + 1).fill(null)),
-    boxes: Array.from({ length: size }, () => Array(size).fill(null)),
-  };
-}
-
-function countBoxSides(hLines, vLines, r, c) {
-  let count = 0;
-  if (hLines[r][c] !== null) count++;
-  if (hLines[r + 1][c] !== null) count++;
-  if (vLines[r][c] !== null) count++;
-  if (vLines[r][c + 1] !== null) count++;
-  return count;
-}
-
-// Simulates how many boxes an opponent can greedily chain-capture after a sacrifice move
-function simulateChainLength(board, gridSize, move) {
-  const hLines = board.hLines.map((row) => [...row]);
-  const vLines = board.vLines.map((row) => [...row]);
-
-  if (move.type === 'h') hLines[move.r][move.c] = 99;
-  else vLines[move.r][move.c] = 99;
-
-  let captured = 0;
-  let progress = true;
-
-  while (progress) {
-    progress = false;
-    for (let r = 0; r < gridSize; r++) {
-      for (let c = 0; c < gridSize; c++) {
-        if (countBoxSides(hLines, vLines, r, c) === 3) {
-          if (hLines[r][c] === null) hLines[r][c] = 99;
-          else if (hLines[r + 1][c] === null) hLines[r + 1][c] = 99;
-          else if (vLines[r][c] === null) vLines[r][c] = 99;
-          else if (vLines[r][c + 1] === null) vLines[r][c + 1] = 99;
-          captured++;
-          progress = true;
-        }
-      }
-    }
-  }
-
-  return captured;
-}
+import {
+  DEFAULT_PLAYERS,
+  BOARD_SIZES,
+  createBoardState,
+  applyLineMove,
+  chooseDotsBotMove,
+  getDotsRankings,
+} from './dotsEngine';
 
 export default function DotsAndBoxesGame() {
-  const [phase, setPhase] = useState('SETUP'); // SETUP | PLAYING | OVER
+  const [phase, setPhase] = useState('SETUP');
   const [playerCount, setPlayerCount] = useState(2);
   const [sizeIdx, setSizeIdx] = useState(0);
   const [configs, setConfigs] = useState(DEFAULT_PLAYERS);
@@ -89,107 +37,28 @@ export default function DotsAndBoxesGame() {
   const applyMove = useCallback(
     (type, r, c) => {
       if (phase !== 'PLAYING') return;
-      if (type === 'h' && board.hLines[r][c] !== null) return;
-      if (type === 'v' && board.vLines[r][c] !== null) return;
+      const result = applyLineMove(board, players, turnIdx, gridSize, type, r, c);
+      if (!result) return;
 
-      const hLines = board.hLines.map((row) => [...row]);
-      const vLines = board.vLines.map((row) => [...row]);
-      const boxes = board.boxes.map((row) => [...row]);
+      setBoard(result.board);
+      setPlayers(result.players);
 
-      if (type === 'h') hLines[r][c] = turnIdx;
-      else vLines[r][c] = turnIdx;
-
-      let completed = 0;
-      for (let br = 0; br < gridSize; br++) {
-        for (let bc = 0; bc < gridSize; bc++) {
-          if (boxes[br][bc] === null && countBoxSides(hLines, vLines, br, bc) === 4) {
-            boxes[br][bc] = turnIdx;
-            completed++;
-          }
-        }
-      }
-
-      const nextPlayers = players.map((p, i) =>
-        i === turnIdx ? { ...p, score: p.score + completed } : p
-      );
-
-      setBoard({ hLines, vLines, boxes });
-      setPlayers(nextPlayers);
-
-      const totalBoxes = gridSize * gridSize;
-      const claimed = nextPlayers.reduce((sum, p) => sum + p.score, 0);
-      if (claimed === totalBoxes) {
+      if (result.isOver) {
         setPhase('OVER');
-        return;
-      }
-
-      if (completed === 0) {
-        setTurnIdx((turnIdx + 1) % players.length);
+      } else {
+        setTurnIdx(result.nextTurnIdx);
       }
     },
-    [phase, board, turnIdx, gridSize, players]
+    [phase, board, players, turnIdx, gridSize]
   );
 
   useEffect(() => {
     if (phase !== 'PLAYING' || players.length === 0) return;
-    const current = players[turnIdx];
-    if (!current.isBot) return;
+    if (!players[turnIdx].isBot) return;
 
     const timer = setTimeout(() => {
-      const moves = [];
-      for (let r = 0; r <= gridSize; r++) {
-        for (let c = 0; c < gridSize; c++) {
-          if (board.hLines[r][c] === null) moves.push({ type: 'h', r, c });
-        }
-      }
-      for (let r = 0; r < gridSize; r++) {
-        for (let c = 0; c <= gridSize; c++) {
-          if (board.vLines[r][c] === null) moves.push({ type: 'v', r, c });
-        }
-      }
-      if (moves.length === 0) return;
-
-      const scoringMoves = [];
-      const safeMoves = [];
-      for (const m of moves) {
-        const adjBoxes = [];
-        if (m.type === 'h') {
-          if (m.r > 0) adjBoxes.push([m.r - 1, m.c]);
-          if (m.r < gridSize) adjBoxes.push([m.r, m.c]);
-        } else {
-          if (m.c > 0) adjBoxes.push([m.r, m.c - 1]);
-          if (m.c < gridSize) adjBoxes.push([m.r, m.c]);
-        }
-
-        const sides = adjBoxes.map(([br, bc]) =>
-          countBoxSides(board.hLines, board.vLines, br, bc)
-        );
-        if (sides.some((s) => s === 3)) scoringMoves.push(m);
-        else if (sides.every((s) => s < 2)) safeMoves.push(m);
-      }
-
-      let pick;
-      if (scoringMoves.length > 0) {
-        pick = scoringMoves[Math.floor(Math.random() * scoringMoves.length)];
-      } else if (safeMoves.length > 0) {
-        pick = safeMoves[Math.floor(Math.random() * safeMoves.length)];
-      } else {
-        // Forced sacrifice: give away the shortest chain
-        let minChain = Infinity;
-        let bestSacrifices = [];
-        for (const m of moves) {
-          const chain = simulateChainLength(board, gridSize, m);
-          if (chain < minChain) {
-            minChain = chain;
-            bestSacrifices = [m];
-          } else if (chain === minChain) {
-            bestSacrifices.push(m);
-          }
-        }
-        pick = bestSacrifices[Math.floor(Math.random() * bestSacrifices.length)];
-      }
-
-      applyMove(pick.type, pick.r, pick.c);
+      const pick = chooseDotsBotMove(board, gridSize);
+      if (pick) applyMove(pick.type, pick.r, pick.c);
     }, 350);
 
     return () => clearTimeout(timer);
@@ -282,16 +151,7 @@ export default function DotsAndBoxesGame() {
 
   const currentPlayer = players[turnIdx];
   const { boxPx, dotPx } = selectedSize;
-
-  const rankings = [...players]
-    .sort((a, b) => b.score - a.score)
-    .map((p) => ({
-      name: p.name,
-      color: p.color,
-      isBot: p.isBot,
-      detail: `${p.score} BOX${p.score === 1 ? '' : 'ES'}`,
-    }));
-
+  const rankings = getDotsRankings(players);
   const isTie = rankings.length > 1 && rankings[0].detail === rankings[1].detail;
 
   return (

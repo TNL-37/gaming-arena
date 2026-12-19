@@ -1,105 +1,69 @@
 import { useState, useEffect, useCallback } from 'react';
-
-export const MAX_COINS = 1000;
-export const REFILL_AMOUNT = 50;
-export const REFILL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
-const STORAGE_KEY = 'gaming_arena_wallet_v1';
+import {
+  WALLET_STORAGE_KEY,
+  MAX_COINS,
+  createDefaultWallet,
+  syncWallet,
+  spendFromWallet,
+  formatNextRefillText,
+} from './walletEngine';
 
 function loadWallet() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { coins: MAX_COINS, lastRefillAt: Date.now() };
-    }
-    const parsed = JSON.parse(raw);
-    const coins = typeof parsed.coins === 'number' ? parsed.coins : MAX_COINS;
-    const lastRefillAt =
-      typeof parsed.lastRefillAt === 'number' ? parsed.lastRefillAt : Date.now();
-    return { coins: Math.min(MAX_COINS, Math.max(0, coins)), lastRefillAt };
+    const raw = localStorage.getItem(WALLET_STORAGE_KEY);
+    if (!raw) return createDefaultWallet();
+    return JSON.parse(raw);
   } catch {
-    return { coins: MAX_COINS, lastRefillAt: Date.now() };
+    return createDefaultWallet();
   }
 }
 
-function syncWallet(wallet, now = Date.now()) {
-  if (wallet.coins >= MAX_COINS) {
-    return { coins: MAX_COINS, lastRefillAt: now };
+function saveWallet(wallet) {
+  try {
+    localStorage.setItem(WALLET_STORAGE_KEY, JSON.stringify(wallet));
+  } catch {
+    // Ignore storage quota errors in private mode
   }
-
-  const elapsed = now - wallet.lastRefillAt;
-  if (elapsed < REFILL_INTERVAL_MS) {
-    return wallet;
-  }
-
-  const ticks = Math.floor(elapsed / REFILL_INTERVAL_MS);
-  const newCoins = Math.min(MAX_COINS, wallet.coins + ticks * REFILL_AMOUNT);
-  const newLastRefillAt =
-    newCoins >= MAX_COINS
-      ? now
-      : wallet.lastRefillAt + ticks * REFILL_INTERVAL_MS;
-
-  return { coins: newCoins, lastRefillAt: newLastRefillAt };
 }
 
 export function useCoinWallet() {
-  const [wallet, setWallet] = useState(() => syncWallet(loadWallet()));
-  const [now, setNow] = useState(Date.now());
+  const [wallet, setWallet] = useState(() => {
+    const synced = syncWallet(loadWallet());
+    saveWallet(synced);
+    return synced;
+  });
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(wallet));
-  }, [wallet]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
+    const id = setInterval(() => {
       const current = Date.now();
       setNow(current);
       setWallet((prev) => {
-        const updated = syncWallet(prev, current);
-        if (
-          updated.coins === prev.coins &&
-          updated.lastRefillAt === prev.lastRefillAt
-        ) {
-          return prev;
+        const synced = syncWallet(prev, current);
+        if (synced.coins !== prev.coins || synced.lastRefillAt !== prev.lastRefillAt) {
+          saveWallet(synced);
+          return synced;
         }
-        return updated;
+        return prev;
       });
     }, 1000);
 
-    return () => clearInterval(timer);
+    return () => clearInterval(id);
   }, []);
 
-  const spendCoins = useCallback(
-    (amount) => {
-      const synced = syncWallet(wallet, Date.now());
-      if (synced.coins < amount) {
-        return false;
-      }
-      const wasFull = synced.coins >= MAX_COINS;
-      setWallet({
-        coins: synced.coins - amount,
-        lastRefillAt: wasFull ? Date.now() : synced.lastRefillAt,
-      });
-      return true;
-    },
-    [wallet]
-  );
-
-  const msUntilNextRefill =
-    wallet.coins >= MAX_COINS
-      ? 0
-      : Math.max(0, REFILL_INTERVAL_MS - (now - wallet.lastRefillAt));
-
-  const minutes = Math.floor(msUntilNextRefill / 60000);
-  const seconds = Math.floor((msUntilNextRefill % 60000) / 1000);
-  const nextRefillText =
-    wallet.coins >= MAX_COINS
-      ? 'FULL'
-      : `+${REFILL_AMOUNT} IN ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  const spendCoins = useCallback((amount) => {
+    const current = Date.now();
+    const { ok, wallet: nextWallet } = spendFromWallet(loadWallet(), amount, current);
+    saveWallet(nextWallet);
+    setWallet(nextWallet);
+    setNow(current);
+    return ok;
+  }, []);
 
   return {
     coins: wallet.coins,
     maxCoins: MAX_COINS,
-    nextRefillText,
+    nextRefillText: formatNextRefillText(wallet, now),
     spendCoins,
   };
 }
