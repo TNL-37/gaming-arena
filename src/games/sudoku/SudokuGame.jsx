@@ -50,16 +50,76 @@ function solveBoard(board) {
   return true;
 }
 
-function generatePuzzle(removeCount) {
+// Counts solutions up to `limit` (stops early at 2 to verify uniqueness)
+function countSolutions(board, limit = 2) {
+  let count = 0;
+
+  function backtrack() {
+    if (count >= limit) return;
+
+    // Pick empty cell with fewest valid candidates (MRV heuristic) for speed
+    let bestR = -1;
+    let bestC = -1;
+    let bestCandidates = null;
+
+    for (let r = 0; r < 9; r++) {
+      for (let c = 0; c < 9; c++) {
+        if (board[r][c] === 0) {
+          const candidates = [];
+          for (let num = 1; num <= 9; num++) {
+            if (isValidPlacement(board, r, c, num)) candidates.push(num);
+          }
+          if (candidates.length === 0) return;
+          if (!bestCandidates || candidates.length < bestCandidates.length) {
+            bestR = r;
+            bestC = c;
+            bestCandidates = candidates;
+            if (candidates.length === 1) break;
+          }
+        }
+      }
+      if (bestCandidates && bestCandidates.length === 1) break;
+    }
+
+    if (bestR === -1) {
+      count++;
+      return;
+    }
+
+    for (const num of bestCandidates) {
+      board[bestR][bestC] = num;
+      backtrack();
+      board[bestR][bestC] = 0;
+      if (count >= limit) return;
+    }
+  }
+
+  backtrack();
+  return count;
+}
+
+function generatePuzzle(targetRemove) {
   const solution = Array.from({ length: 9 }, () => Array(9).fill(0));
   solveBoard(solution);
 
   const puzzle = solution.map((row) => [...row]);
   const cells = shuffle(Array.from({ length: 81 }, (_, i) => i));
 
-  for (let i = 0; i < removeCount; i++) {
-    const idx = cells[i];
-    puzzle[Math.floor(idx / 9)][idx % 9] = 0;
+  let removed = 0;
+  for (const idx of cells) {
+    if (removed >= targetRemove) break;
+    const r = Math.floor(idx / 9);
+    const c = idx % 9;
+    const backup = puzzle[r][c];
+    puzzle[r][c] = 0;
+
+    // Only keep removal if the puzzle still has a unique solution
+    const testCopy = puzzle.map((row) => [...row]);
+    if (countSolutions(testCopy, 2) === 1) {
+      removed++;
+    } else {
+      puzzle[r][c] = backup;
+    }
   }
 
   return { puzzle, solution };

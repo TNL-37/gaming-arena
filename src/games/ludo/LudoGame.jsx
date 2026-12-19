@@ -112,6 +112,68 @@ function getMovableTokens(tokens, dice) {
   return movable;
 }
 
+// Heuristic scoring for Ludo Bot AI: captures, safe tiles, home entry, escaping danger
+function chooseBestBotToken(players, turnIdx, movable, dice) {
+  const current = players[turnIdx];
+  const myStart = PLAYER_SLOTS[current.slotId].startIdx;
+
+  // Collect all opponent outer-track positions
+  const oppGlobals = [];
+  players.forEach((opp, oIdx) => {
+    if (oIdx === turnIdx) return;
+    const oppStart = PLAYER_SLOTS[opp.slotId].startIdx;
+    opp.tokens.forEach((step) => {
+      if (step >= 0 && step <= 50) {
+        oppGlobals.push((oppStart + step) % 52);
+      }
+    });
+  });
+
+  let bestIdx = movable[0];
+  let bestScore = -Infinity;
+
+  for (const idx of movable) {
+    const st = current.tokens[idx];
+    const newStep = st === -1 ? 0 : st + dice;
+    let score = newStep * 0.5;
+
+    if (newStep === 56) score += 150; // Finish token
+    if (st === -1) score += 55; // Bring token out of yard
+    if (st <= 50 && newStep >= 51) score += 90; // Enter safe home stretch
+
+    // Check current position safety / danger
+    if (st >= 0 && st <= 50) {
+      const curGlobal = (myStart + st) % 52;
+      if (SAFE_GLOBAL_INDICES.has(curGlobal)) {
+        score -= 25; // Prefer staying on a safe tile unless there's a strong reason
+      } else {
+        const inDanger = oppGlobals.some((og) => {
+          const dist = (curGlobal - og + 52) % 52;
+          return dist >= 1 && dist <= 6;
+        });
+        if (inDanger) score += 45; // Escape nearby opponent
+      }
+    }
+
+    // Check destination tile for capture or safety
+    if (newStep >= 0 && newStep <= 50) {
+      const newGlobal = (myStart + newStep) % 52;
+      if (SAFE_GLOBAL_INDICES.has(newGlobal)) {
+        score += 60; // Land on safe tile
+      } else if (oppGlobals.includes(newGlobal)) {
+        score += 130; // Capture opponent
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+  }
+
+  return bestIdx;
+}
+
 export default function LudoGame() {
   const [phase, setPhase] = useState('SETUP'); // SETUP | PLAYING | OVER
   const [playerCount, setPlayerCount] = useState(2);
@@ -262,16 +324,7 @@ export default function LudoGame() {
     const movable = getMovableTokens(current.tokens, dice);
     if (movable.length > 0) {
       const t = setTimeout(() => {
-        let best = movable[0];
-        let bestScore = -1;
-        for (const idx of movable) {
-          const st = current.tokens[idx];
-          const score = st === -1 ? 40 : st + dice === 56 ? 100 : st;
-          if (score > bestScore) {
-            bestScore = score;
-            best = idx;
-          }
-        }
+        const best = chooseBestBotToken(players, turnIdx, movable, dice);
         moveToken(best, dice);
       }, 650);
       return () => clearTimeout(t);
@@ -367,7 +420,6 @@ export default function LudoGame() {
     });
   });
 
-  // Sort players 1st -> 4th by finished tokens, then total steps moved
   const rankings = [...players]
     .sort((a, b) => {
       const aHome = a.tokens.filter((t) => t === 56).length;

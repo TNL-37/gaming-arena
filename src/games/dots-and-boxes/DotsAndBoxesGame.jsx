@@ -31,10 +31,40 @@ function countBoxSides(hLines, vLines, r, c) {
   return count;
 }
 
+// Simulates how many boxes an opponent can greedily chain-capture after a sacrifice move
+function simulateChainLength(board, gridSize, move) {
+  const hLines = board.hLines.map((row) => [...row]);
+  const vLines = board.vLines.map((row) => [...row]);
+
+  if (move.type === 'h') hLines[move.r][move.c] = 99;
+  else vLines[move.r][move.c] = 99;
+
+  let captured = 0;
+  let progress = true;
+
+  while (progress) {
+    progress = false;
+    for (let r = 0; r < gridSize; r++) {
+      for (let c = 0; c < gridSize; c++) {
+        if (countBoxSides(hLines, vLines, r, c) === 3) {
+          if (hLines[r][c] === null) hLines[r][c] = 99;
+          else if (hLines[r + 1][c] === null) hLines[r + 1][c] = 99;
+          else if (vLines[r][c] === null) vLines[r][c] = 99;
+          else if (vLines[r][c + 1] === null) vLines[r][c + 1] = 99;
+          captured++;
+          progress = true;
+        }
+      }
+    }
+  }
+
+  return captured;
+}
+
 export default function DotsAndBoxesGame() {
   const [phase, setPhase] = useState('SETUP'); // SETUP | PLAYING | OVER
   const [playerCount, setPlayerCount] = useState(2);
-  const [sizeIdx, setSizeIdx] = useState(0); // 0: 5x5, 1: 7x7, 2: 9x9
+  const [sizeIdx, setSizeIdx] = useState(0);
   const [configs, setConfigs] = useState(DEFAULT_PLAYERS);
 
   const selectedSize = BOARD_SIZES[sizeIdx];
@@ -138,13 +168,27 @@ export default function DotsAndBoxesGame() {
         else if (sides.every((s) => s < 2)) safeMoves.push(m);
       }
 
-      const pool =
-        scoringMoves.length > 0
-          ? scoringMoves
-          : safeMoves.length > 0
-          ? safeMoves
-          : moves;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
+      let pick;
+      if (scoringMoves.length > 0) {
+        pick = scoringMoves[Math.floor(Math.random() * scoringMoves.length)];
+      } else if (safeMoves.length > 0) {
+        pick = safeMoves[Math.floor(Math.random() * safeMoves.length)];
+      } else {
+        // Forced sacrifice: give away the shortest chain
+        let minChain = Infinity;
+        let bestSacrifices = [];
+        for (const m of moves) {
+          const chain = simulateChainLength(board, gridSize, m);
+          if (chain < minChain) {
+            minChain = chain;
+            bestSacrifices = [m];
+          } else if (chain === minChain) {
+            bestSacrifices.push(m);
+          }
+        }
+        pick = bestSacrifices[Math.floor(Math.random() * bestSacrifices.length)];
+      }
+
       applyMove(pick.type, pick.r, pick.c);
     }, 350);
 
@@ -158,7 +202,6 @@ export default function DotsAndBoxesGame() {
           DOTS &amp; BOXES SETUP
         </h2>
 
-        {/* Player Count */}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
           {[2, 3, 4].map((cnt) => (
             <button
@@ -171,7 +214,6 @@ export default function DotsAndBoxesGame() {
           ))}
         </div>
 
-        {/* 3 Board Size Options */}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
           {BOARD_SIZES.map((opt, idx) => (
             <button
@@ -184,7 +226,6 @@ export default function DotsAndBoxesGame() {
           ))}
         </div>
 
-        {/* Player Names & Bot Toggles */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
           {configs.slice(0, playerCount).map((cfg, idx) => (
             <div
