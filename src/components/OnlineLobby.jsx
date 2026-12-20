@@ -10,6 +10,7 @@ export default function OnlineLobby({
   activeRoom,
   onRoomChange,
   onCallServer,
+  onSyncWallet,
   onBack,
 }) {
   const [publicRooms, setPublicRooms] = useState([]);
@@ -69,10 +70,13 @@ export default function OnlineLobby({
     const res = await onCallServer({ action: 'create', isPublic });
     setBusy(false);
     if (!res?.ok) {
+      if (res?.error === 'account_banned') onSyncWallet?.();
       setError(
-        res?.error === 'insufficient_coins'
-          ? `Need ${entryCost} coins to host a room.`
-          : 'Could not create room. Please try again.'
+        res?.error === 'account_banned'
+          ? 'Your account has been suspended.'
+          : res?.error === 'insufficient_coins'
+            ? `Need ${entryCost} coins to host a room.`
+            : 'Could not create room. Please try again.'
       );
       return;
     }
@@ -90,7 +94,9 @@ export default function OnlineLobby({
     const res = await onCallServer({ action: 'join', code: clean });
     setBusy(false);
     if (!res?.ok) {
+      if (res?.error === 'account_banned') onSyncWallet?.();
       const msgMap = {
+        account_banned: 'Your account has been suspended.',
         room_not_found: 'Room not found. Check the code and try again.',
         room_unavailable: 'That room is no longer waiting for a player.',
         room_full: 'That room is already full.',

@@ -43,6 +43,23 @@ function csvCell(raw) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+function mapAdminError(code, fallback) {
+  const map = {
+    cannot_ban_admin: 'Admins cannot be banned.',
+    cannot_ban_self: 'You cannot ban your own account.',
+    invalid_term_chars: 'Use only letters, numbers, dots, dashes, or underscores.',
+    exact_term_length: 'Exact match words must be 2 to 20 characters.',
+    contains_term_length: 'Contains rules must be 3 to 20 characters.',
+    invalid_match_type: 'Choose Exact or Contains.',
+    bonus_out_of_range: 'Daily bonus must be 0 to 500 coins.',
+    invalid_timezone: 'Invalid timezone selected.',
+    coins_out_of_range: 'Coins must be 0 to 50000.',
+    login_streak_out_of_range: 'Login streak must be 0 to 10000.',
+    win_streak_out_of_range: 'Win streak must be 0 to 10000.',
+  };
+  return map[code] || fallback;
+}
+
 export default function AdminDashboard({
   isAdmin,
   lockState,
@@ -50,7 +67,7 @@ export default function AdminDashboard({
   onWalletChanged,
   onRoomsChanged,
 }) {
-  const [tab, setTab] = useState('users'); // 'users' | 'settings' | 'rooms'
+  const [tab, setTab] = useState('users'); // 'users' | 'blocked' | 'settings' | 'rooms'
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -69,6 +86,17 @@ export default function AdminDashboard({
   const [editResetBests, setEditResetBests] = useState(false);
   const [editDateMode, setEditDateMode] = useState('');
   const [savingPlayer, setSavingPlayer] = useState(false);
+
+  // Ban modal state
+  const [banTarget, setBanTarget] = useState(null);
+  const [banReason, setBanReason] = useState('');
+  const [savingBan, setSavingBan] = useState(false);
+
+  // Blocked usernames form state
+  const [blockTerm, setBlockTerm] = useState('');
+  const [blockType, setBlockType] = useState('exact');
+  const [blockReason, setBlockReason] = useState('');
+  const [savingBlock, setSavingBlock] = useState(false);
 
   // Global streak settings form state
   const [streakEnabled, setStreakEnabled] = useState(true);
@@ -115,17 +143,20 @@ export default function AdminDashboard({
   }, [lockState, isAdmin, loadDashboard]);
 
   useEffect(() => {
-    if (!editingUser) return undefined;
+    if (!editingUser && !banTarget) return undefined;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setEditingUser(null);
+      if (e.key === 'Escape') {
+        setEditingUser(null);
+        setBanTarget(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingUser]);
+  }, [editingUser, banTarget]);
 
   useEffect(() => {
     if (!notice) return undefined;
-    const id = setTimeout(() => setNotice(''), 4000);
+    const id = setTimeout(() => setNotice(''), 4500);
     return () => clearTimeout(id);
   }, [notice]);
 
@@ -136,6 +167,11 @@ export default function AdminDashboard({
 
   const rooms = useMemo(
     () => (Array.isArray(dashboard?.rooms) ? dashboard.rooms : []),
+    [dashboard]
+  );
+
+  const blockedNames = useMemo(
+    () => (Array.isArray(dashboard?.blocked_usernames) ? dashboard.blocked_usernames : []),
     [dashboard]
   );
 
@@ -155,6 +191,9 @@ export default function AdminDashboard({
       if (filterMode === 'inactive_7d') {
         return u.days_since_active === null || Number(u.days_since_active) > 7;
       }
+      if (filterMode === 'banned') {
+        return Boolean(u.is_banned);
+      }
       if (filterMode === 'no_username') {
         return !u.username;
       }
@@ -172,6 +211,18 @@ export default function AdminDashboard({
     });
     return sorted;
   }, [users, search, filterMode, sortBy]);
+
+  const matchingExistingUsers = useCallback(
+    (rule) => {
+      const term = String(rule.username_lower || '').toLowerCase();
+      return users.filter((u) => {
+        if (!u.username) return false;
+        const name = u.username.toLowerCase();
+        return rule.match_type === 'contains' ? name.includes(term) : name === term;
+      });
+    },
+    [users]
+  );
 
   const openEditModal = (u) => {
     setEditingUser(u);
@@ -216,7 +267,7 @@ export default function AdminDashboard({
         p_last_login_date_mode: editDateMode || null,
       });
       if (rpcErr || !data?.ok) {
-        setError(rpcErr?.message || data?.error || 'Could not save player changes.');
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not save player changes.'));
         return;
       }
       setNotice(`Updated @${editingUser.username}.`);
@@ -227,6 +278,113 @@ export default function AdminDashboard({
       setError('Network error saving player.');
     } finally {
       setSavingPlayer(false);
+    }
+  };
+
+  const handleConfirmBan = async (e) => {
+    e.preventDefault();
+    if (!banTarget || savingBan) return;
+    setSavingBan(true);
+    setError('');
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('admin_set_ban', {
+        p_target_user_id: banTarget.id,
+        p_banned: true,
+        p_reason: banReason.trim() || null,
+      });
+      if (rpcErr || !data?.ok) {
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not ban user.'));
+        return;
+      }
+      const label = banTarget.username ? `@${banTarget.username}` : banTarget.email;
+      const extra = data.cancelled_waiting_rooms
+        ? ` (cancelled ${data.cancelled_waiting_rooms} waiting room${data.cancelled_waiting_rooms === 1 ? '' : 's'})`
+        : '';
+      setNotice(`Banned ${label}${extra}.`);
+      setBanTarget(null);
+      setBanReason('');
+      await loadDashboard();
+      onRoomsChanged?.();
+    } catch {
+      setError('Network error banning user.');
+    } finally {
+      setSavingBan(false);
+    }
+  };
+
+  const handleUnban = async (u) => {
+    if (savingBan) return;
+    setSavingBan(true);
+    setError('');
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('admin_set_ban', {
+        p_target_user_id: u.id,
+        p_banned: false,
+        p_reason: null,
+      });
+      if (rpcErr || !data?.ok) {
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not unban user.'));
+        return;
+      }
+      const label = u.username ? `@${u.username}` : u.email;
+      setNotice(`Unbanned ${label}.`);
+      await loadDashboard();
+    } catch {
+      setError('Network error unbanning user.');
+    } finally {
+      setSavingBan(false);
+    }
+  };
+
+  const handleAddBlocked = async (e) => {
+    e.preventDefault();
+    if (savingBlock) return;
+    const clean = blockTerm.trim().toLowerCase();
+    if (!clean) {
+      setError('Enter a username or word to block.');
+      return;
+    }
+    setSavingBlock(true);
+    setError('');
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('admin_add_blocked_username', {
+        p_term: clean,
+        p_match_type: blockType,
+        p_reason: blockReason.trim() || null,
+      });
+      if (rpcErr || !data?.ok) {
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not add rule.'));
+        return;
+      }
+      setNotice(`Added blocked rule "${data.username_lower}" (${data.match_type}).`);
+      setBlockTerm('');
+      setBlockReason('');
+      await loadDashboard();
+    } catch {
+      setError('Network error adding blocked rule.');
+    } finally {
+      setSavingBlock(false);
+    }
+  };
+
+  const handleRemoveBlocked = async (term) => {
+    if (savingBlock) return;
+    setSavingBlock(true);
+    setError('');
+    try {
+      const { data, error: rpcErr } = await supabase.rpc('admin_remove_blocked_username', {
+        p_term: term,
+      });
+      if (rpcErr || !data?.ok) {
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not remove rule.'));
+        return;
+      }
+      setNotice(`Removed blocked rule "${term}".`);
+      await loadDashboard();
+    } catch {
+      setError('Network error removing rule.');
+    } finally {
+      setSavingBlock(false);
     }
   };
 
@@ -248,7 +406,7 @@ export default function AdminDashboard({
         p_streak_timezone: streakTimezone,
       });
       if (rpcErr || !data?.ok) {
-        setError(rpcErr?.message || data?.error || 'Could not save streak settings.');
+        setError(mapAdminError(data?.error, rpcErr?.message || 'Could not save streak settings.'));
         return;
       }
       setNotice('Saved login streak settings.');
@@ -294,8 +452,11 @@ export default function AdminDashboard({
     const header = [
       'username',
       'email',
+      'is_banned',
+      'banned_reason',
       'coins',
       'login_streak',
+      'login_streak_status',
       'best_login_streak',
       'last_login_date',
       'win_streak',
@@ -314,8 +475,11 @@ export default function AdminDashboard({
         [
           u.username || '',
           u.email || '',
+          u.is_banned ? 'true' : 'false',
+          u.banned_reason || '',
           u.coins ?? '',
           u.login_streak ?? '',
+          u.login_streak_status || '',
           u.best_login_streak ?? '',
           u.last_login_date || '',
           u.win_streak ?? '',
@@ -376,7 +540,7 @@ export default function AdminDashboard({
     );
   }
 
-  if (!isAdmin) {
+  if (lockState === 'banned' || !isAdmin) {
     return (
       <div className="game-page">
         <div className="lock-card" style={{ borderColor: '#f43f5e', margin: '40px auto' }}>
@@ -408,8 +572,15 @@ export default function AdminDashboard({
     fontSize: '19px',
   };
 
+  const streakBadge = (status) => {
+    if (status === 'active') return { color: '#22c55e', label: 'active today' };
+    if (status === 'at_risk') return { color: '#facc15', label: 'due today' };
+    if (status === 'missed') return { color: '#f43f5e', label: 'missed (resets to 1)' };
+    return null;
+  };
+
   return (
-    <main className="arena-container" style={{ maxWidth: '1160px' }}>
+    <main className="arena-container" style={{ maxWidth: '1200px' }}>
       <div className="game-page-header" style={{ marginBottom: '16px' }}>
         <Link to="/" className="back-btn">
           {'\u2190'} BACK TO ARENA
@@ -483,8 +654,14 @@ export default function AdminDashboard({
           </div>
         </div>
         <div className="stat-box">
+          <div className="stat-label">BANNED / BLOCKED</div>
+          <div className="stat-value" style={{ color: '#f43f5e' }}>
+            {s.banned_users ?? 0} / {s.blocked_usernames ?? 0}
+          </div>
+        </div>
+        <div className="stat-box">
           <div className="stat-label">OPEN ROOMS</div>
-          <div className="stat-value" style={{ color: '#f43f5e' }}>{s.open_rooms ?? '\u2014'}</div>
+          <div className="stat-value" style={{ color: '#fb923c' }}>{s.open_rooms ?? '\u2014'}</div>
         </div>
         <div className="stat-box">
           <div className="stat-label">AVG LOGIN STREAK</div>
@@ -505,6 +682,13 @@ export default function AdminDashboard({
           onClick={() => setTab('users')}
         >
           USERS ({users.length})
+        </button>
+        <button
+          type="button"
+          className={`pixel-tab ${tab === 'blocked' ? 'active' : ''}`}
+          onClick={() => setTab('blocked')}
+        >
+          BLOCKED NAMES ({blockedNames.length})
         </button>
         <button
           type="button"
@@ -555,6 +739,7 @@ export default function AdminDashboard({
               <option value="active_24h">Active 24h</option>
               <option value="active_7d">Active 7d</option>
               <option value="inactive_7d">Inactive 7d+</option>
+              <option value="banned">Banned</option>
               <option value="no_username">No Username Yet</option>
             </select>
             <select
@@ -589,64 +774,262 @@ export default function AdminDashboard({
               No matching users found.
             </p>
           ) : (
+            <>
+              <div className="table-scroll">
+                <table className="coin-table">
+                  <thead>
+                    <tr>
+                      <th>USERNAME</th>
+                      <th>EMAIL</th>
+                      <th>COINS</th>
+                      <th>LOGIN STREAK</th>
+                      <th>WIN STREAK</th>
+                      <th>TROPHIES</th>
+                      <th>LAST ACTIVE</th>
+                      <th>JOINED</th>
+                      <th>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredUsers.map((u) => {
+                      const sb = streakBadge(u.login_streak_status);
+                      return (
+                        <tr key={u.id}>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span>
+                                {u.username ? `@${u.username}` : '(pending)'}
+                                {u.is_admin ? ' \u2605' : ''}
+                              </span>
+                              {u.is_banned && (
+                                <span
+                                  style={{
+                                    background: '#7f1d1d',
+                                    border: '1px solid #f43f5e',
+                                    color: '#fecdd3',
+                                    fontFamily: 'var(--font-pixel)',
+                                    fontSize: '7px',
+                                    padding: '2px 4px',
+                                  }}
+                                >
+                                  BANNED
+                                </span>
+                              )}
+                            </div>
+                            {u.is_banned && u.banned_reason && (
+                              <div style={{ fontSize: '13px', color: '#fda4af' }}>
+                                {u.banned_reason}
+                              </div>
+                            )}
+                          </td>
+                          <td>{u.email || '\u2014'}</td>
+                          <td>{u.coins ?? '\u2014'}</td>
+                          <td>
+                            {u.username ? (
+                              <>
+                                <div>
+                                  {u.login_streak ?? 0}d (best {u.best_login_streak ?? 0}d)
+                                </div>
+                                {sb && (
+                                  <div style={{ fontSize: '13px', color: sb.color }}>
+                                    {sb.label}
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              '\u2014'
+                            )}
+                          </td>
+                          <td>
+                            {u.username
+                              ? `${u.win_streak ?? 0} (best ${u.best_win_streak ?? 0})`
+                              : '\u2014'}
+                          </td>
+                          <td>{u.total_trophies ?? 0}</td>
+                          <td>
+                            <div>{formatDays(u.days_since_active)}</div>
+                            <div style={{ fontSize: '13px', color: '#94a3b8' }}>
+                              sign-in: {formatDays(u.days_since_sign_in)}
+                            </div>
+                          </td>
+                          <td>{formatDateTime(u.created_at)}</td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                              {u.username && (
+                                <button
+                                  type="button"
+                                  className="pixel-tab pixel-tab-sm"
+                                  style={{ borderColor: '#facc15', color: '#facc15' }}
+                                  onClick={() => openEditModal(u)}
+                                >
+                                  MANAGE
+                                </button>
+                              )}
+                              {!u.is_admin && (
+                                u.is_banned ? (
+                                  <button
+                                    type="button"
+                                    className="pixel-tab pixel-tab-sm"
+                                    style={{ borderColor: '#22c55e', color: '#22c55e' }}
+                                    disabled={savingBan}
+                                    onClick={() => handleUnban(u)}
+                                  >
+                                    UNBAN
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="pixel-tab pixel-tab-sm"
+                                    style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+                                    disabled={savingBan}
+                                    onClick={() => {
+                                      setBanTarget(u);
+                                      setBanReason('');
+                                      setError('');
+                                    }}
+                                  >
+                                    BAN
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p style={{ color: '#94a3b8', fontSize: '16px', marginTop: '10px' }}>
+                Note: Missing 1 full calendar day resets a player&apos;s login streak to 1 (not 0) on their next visit; win streak only resets on a loss.
+              </p>
+            </>
+          )}
+        </section>
+      )}
+
+      {tab === 'blocked' && (
+        <section
+          style={{
+            background: '#131b36',
+            border: '3px solid #f43f5e',
+            padding: '18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
+          <div>
+            <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '12px', color: '#f43f5e', marginBottom: '6px' }}>
+              BLOCKED &amp; RESERVED USERNAMES
+            </h2>
+            <p style={{ color: '#cbd5e1', fontSize: '18px' }}>
+              Blocks new signups from claiming these names (case-insensitive). Existing accounts are flagged below so you can ban them in Users if needed.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleAddBlocked}
+            style={{
+              display: 'flex',
+              gap: '10px',
+              flexWrap: 'wrap',
+              alignItems: 'flex-end',
+              background: '#0b1021',
+              border: '2px solid #263566',
+              padding: '14px',
+            }}
+          >
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 180px' }}>
+              <span style={{ color: '#94a3b8', fontSize: '15px' }}>Word or Username</span>
+              <input
+                type="text"
+                placeholder="e.g. badword"
+                maxLength={20}
+                value={blockTerm}
+                onChange={(e) => setBlockTerm(e.target.value)}
+                style={inputStyle}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ color: '#94a3b8', fontSize: '15px' }}>Match Type</span>
+              <select
+                value={blockType}
+                onChange={(e) => setBlockType(e.target.value)}
+                style={inputStyle}
+              >
+                <option value="exact">Exact match</option>
+                <option value="contains">Contains (3+ chars)</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 180px' }}>
+              <span style={{ color: '#94a3b8', fontSize: '15px' }}>Reason (optional)</span>
+              <input
+                type="text"
+                placeholder="Reserved / Offensive"
+                maxLength={120}
+                value={blockReason}
+                onChange={(e) => setBlockReason(e.target.value)}
+                style={inputStyle}
+              />
+            </label>
+            <button
+              type="submit"
+              className="pixel-tab"
+              style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+              disabled={savingBlock}
+            >
+              {savingBlock ? 'ADDING...' : 'ADD RULE'}
+            </button>
+          </form>
+
+          {blockedNames.length === 0 ? (
+            <p style={{ color: '#94a3b8', fontSize: '19px', textAlign: 'center', padding: '14px 0' }}>
+              No blocked usernames yet.
+            </p>
+          ) : (
             <div className="table-scroll">
               <table className="coin-table">
                 <thead>
                   <tr>
-                    <th>USERNAME</th>
-                    <th>EMAIL</th>
-                    <th>COINS</th>
-                    <th>LOGIN STREAK</th>
-                    <th>WIN STREAK</th>
-                    <th>TROPHIES</th>
-                    <th>LAST ACTIVE</th>
-                    <th>JOINED</th>
+                    <th>TERM</th>
+                    <th>MATCH</th>
+                    <th>REASON</th>
+                    <th>EXISTING MATCHES</th>
                     <th>ACTION</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        {u.username ? `@${u.username}` : '(pending)'}
-                        {u.is_admin ? ' \u2605' : ''}
-                      </td>
-                      <td>{u.email || '\u2014'}</td>
-                      <td>{u.coins ?? '\u2014'}</td>
-                      <td>
-                        {u.username
-                          ? `${u.login_streak ?? 0}d (best ${u.best_login_streak ?? 0}d)`
-                          : '\u2014'}
-                      </td>
-                      <td>
-                        {u.username
-                          ? `${u.win_streak ?? 0} (best ${u.best_win_streak ?? 0})`
-                          : '\u2014'}
-                      </td>
-                      <td>{u.total_trophies ?? 0}</td>
-                      <td>
-                        <div>{formatDays(u.days_since_active)}</div>
-                        <div style={{ fontSize: '13px', color: '#94a3b8' }}>
-                          sign-in: {formatDays(u.days_since_sign_in)}
-                        </div>
-                      </td>
-                      <td>{formatDateTime(u.created_at)}</td>
-                      <td>
-                        {u.username ? (
+                  {blockedNames.map((rule) => {
+                    const hits = matchingExistingUsers(rule);
+                    return (
+                      <tr key={rule.username_lower}>
+                        <td>{rule.username_lower}</td>
+                        <td>{rule.match_type.toUpperCase()}</td>
+                        <td>{rule.reason || '\u2014'}</td>
+                        <td>
+                          {hits.length === 0 ? (
+                            <span style={{ color: '#64748b' }}>None</span>
+                          ) : (
+                            <span style={{ color: '#facc15' }}>
+                              {hits.map((h) => `@${h.username}${h.is_banned ? ' (banned)' : ''}`).join(', ')}
+                            </span>
+                          )}
+                        </td>
+                        <td>
                           <button
                             type="button"
                             className="pixel-tab pixel-tab-sm"
-                            style={{ borderColor: '#facc15', color: '#facc15' }}
-                            onClick={() => openEditModal(u)}
+                            style={{ borderColor: '#94a3b8', color: '#e2e8f0' }}
+                            disabled={savingBlock}
+                            onClick={() => handleRemoveBlocked(rule.username_lower)}
                           >
-                            MANAGE
+                            REMOVE
                           </button>
-                        ) : (
-                          <span style={{ color: '#64748b', fontSize: '14px' }}>No profile</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -916,6 +1299,61 @@ export default function AdminDashboard({
                 type="button"
                 className="pixel-tab"
                 onClick={() => setEditingUser(null)}
+              >
+                CANCEL
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {banTarget && (
+        <div className="modal-backdrop" onClick={() => setBanTarget(null)}>
+          <form
+            className="modal-panel"
+            style={{ '--modal-color': '#f43f5e', maxWidth: '460px', display: 'flex', flexDirection: 'column', gap: '12px' }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleConfirmBan}
+          >
+            <button
+              type="button"
+              className="modal-close-btn"
+              aria-label="Close ban modal"
+              onClick={() => setBanTarget(null)}
+            >
+              {'\u2715'}
+            </button>
+            <h2 className="modal-title">
+              BAN {banTarget.username ? `@${banTarget.username}` : 'ACCOUNT'}
+            </h2>
+            <p style={{ color: '#fecdd3', fontSize: '17px', lineHeight: 1.35 }}>
+              {banTarget.email} will be locked out of all games and online rooms immediately (even mid-match). Waiting rooms they host will be cancelled automatically.
+            </p>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <span style={{ color: '#e2e8f0', fontSize: '18px' }}>Reason (shown to player, optional)</span>
+              <input
+                type="text"
+                placeholder="e.g. Inappropriate username"
+                maxLength={200}
+                value={banReason}
+                onChange={(e) => setBanReason(e.target.value)}
+                style={inputStyle}
+                autoFocus
+              />
+            </label>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '6px' }}>
+              <button
+                type="submit"
+                className="pixel-btn"
+                style={{ flex: 1, '--card-color': '#f43f5e' }}
+                disabled={savingBan}
+              >
+                {savingBan ? 'BANNING...' : 'CONFIRM BAN'}
+              </button>
+              <button
+                type="button"
+                className="pixel-tab"
+                onClick={() => setBanTarget(null)}
               >
                 CANCEL
               </button>

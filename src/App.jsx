@@ -681,9 +681,11 @@ function LeaderboardModal({ currentUserId, onClose }) {
 function HomeHub({
   coins,
   lockState,
+  bannedInfo,
   activeRooms,
   onRefreshActiveRooms,
   onSignIn,
+  onSignOut,
   onRetryProfile,
   onOpenCoinsGuide,
   onOpenLeaderboard,
@@ -733,6 +735,36 @@ function HomeHub({
               style={{ borderColor: '#facc15', color: '#facc15' }}
             >
               {'\u{1F512}'} SIGN IN WITH GOOGLE TO PLAY
+            </button>
+          </div>
+        )}
+        {lockState === 'banned' && (
+          <div
+            style={{
+              marginTop: '16px',
+              background: '#7f1d1d',
+              border: '3px solid #f43f5e',
+              padding: '12px 16px',
+              maxWidth: '520px',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+            }}
+          >
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#fecdd3', marginBottom: '6px' }}>
+              ACCOUNT SUSPENDED
+            </div>
+            {bannedInfo?.reason && (
+              <div style={{ color: '#ffe4e6', fontSize: '18px', marginBottom: '8px' }}>
+                Reason: {bannedInfo.reason}
+              </div>
+            )}
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              onClick={onSignOut}
+              style={{ borderColor: '#fecdd3', color: '#fecdd3' }}
+            >
+              SIGN OUT
             </button>
           </div>
         )}
@@ -852,6 +884,9 @@ function HomeHub({
           } else if (lockState === 'profile_error') {
             btnLabel = 'RETRY ACCOUNT LOAD';
             btnDisabled = false;
+          } else if (lockState === 'banned') {
+            btnLabel = 'ACCOUNT SUSPENDED';
+            btnDisabled = true;
           } else if (lockState === 'needs_username') {
             btnLabel = 'PICK USERNAME FIRST';
             btnDisabled = true;
@@ -900,6 +935,7 @@ function GameShell({
   onRecordLocalWin,
   onRecordLocalLoss,
   lockState,
+  bannedInfo,
   onSignIn,
   onRetryProfile,
   onSignOut,
@@ -1085,35 +1121,48 @@ function GameShell({
   };
 
   const renderLockCard = () => (
-    <div className="lock-card">
-      <div style={{ fontSize: '42px', marginBottom: '12px' }}>{'\u{1F512}'}</div>
+    <div className="lock-card" style={lockState === 'banned' ? { borderColor: '#f43f5e' } : undefined}>
+      <div style={{ fontSize: '42px', marginBottom: '12px' }}>{lockState === 'banned' ? '\u26D4' : '\u{1F512}'}</div>
       <h2
         style={{
           fontFamily: 'var(--font-pixel)',
           fontSize: 'clamp(12px, 2.8vw, 15px)',
           lineHeight: 1.4,
-          color: '#facc15',
+          color: lockState === 'banned' ? '#f43f5e' : '#facc15',
           marginBottom: '12px',
         }}
       >
-        SIGN IN TO PLAY {game.title}
+        {lockState === 'banned' ? 'ACCOUNT SUSPENDED' : `SIGN IN TO PLAY ${game.title}`}
       </h2>
       <p
         style={{
-          color: '#cbd5e1',
+          color: lockState === 'banned' ? '#fecdd3' : '#cbd5e1',
           fontSize: 'clamp(18px, 3.6vw, 20px)',
           lineHeight: 1.35,
           marginBottom: '18px',
         }}
       >
-        {lockState === 'loading'
-          ? 'Checking your Google account...'
-          : lockState === 'profile_error'
-            ? 'Could not load your player profile. Retry to unlock this game.'
-            : lockState === 'needs_username'
-              ? 'Finish picking your username in the popup to unlock this game.'
-              : 'Please sign in with Google and pick a username before opening any game.'}
+        {lockState === 'banned'
+          ? (bannedInfo?.reason ? `Reason: ${bannedInfo.reason}` : 'Your account has been suspended by the admin.')
+          : lockState === 'loading'
+            ? 'Checking your Google account...'
+            : lockState === 'profile_error'
+              ? 'Could not load your player profile. Retry to unlock this game.'
+              : lockState === 'needs_username'
+                ? 'Finish picking your username in the popup to unlock this game.'
+                : 'Please sign in with Google and pick a username before opening any game.'}
       </p>
+
+      {lockState === 'banned' && (
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={onSignOut}
+          style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+        >
+          SIGN OUT
+        </button>
+      )}
 
       {lockState === 'signed_out' && (
         <button
@@ -1350,6 +1399,8 @@ export default function App() {
     user,
     profile,
     isAdmin,
+    isBanned,
+    bannedInfo,
     clockOffsetMs,
     authLoading,
     profileLoading,
@@ -1497,6 +1548,7 @@ export default function App() {
   if (cloudConfigured) {
     if (authLoading || profileLoading) lockState = 'loading';
     else if (!user) lockState = 'signed_out';
+    else if (isBanned) lockState = 'banned';
     else if (profileLoadError) lockState = 'profile_error';
     else if (!profile) lockState = 'needs_username';
   }
@@ -1526,7 +1578,7 @@ export default function App() {
     if (profile) {
       return (
         <>
-          {isAdmin && (
+          {isAdmin && !isBanned && (
             <Link
               to="/admin"
               className="pixel-tab pixel-tab-sm"
@@ -1573,6 +1625,19 @@ export default function App() {
             SIGN OUT
           </button>
         </>
+      );
+    }
+
+    if (isBanned) {
+      return (
+        <button
+          type="button"
+          className="pixel-tab pixel-tab-sm"
+          onClick={signOut}
+          style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+        >
+          SIGN OUT
+        </button>
       );
     }
 
@@ -1708,9 +1773,11 @@ export default function App() {
             <HomeHub
               coins={coins}
               lockState={lockState}
+              bannedInfo={bannedInfo}
               activeRooms={activeRooms}
               onRefreshActiveRooms={refreshActiveRooms}
               onSignIn={signInWithGoogle}
+              onSignOut={signOut}
               onRetryProfile={retryProfileLoad}
               onOpenCoinsGuide={() => setShowCoinsGuide(true)}
               onOpenLeaderboard={() => setShowLeaderboard(true)}
@@ -1750,6 +1817,7 @@ export default function App() {
                 onRecordLocalWin={localWallet.recordWin}
                 onRecordLocalLoss={localWallet.recordLoss}
                 lockState={lockState}
+                bannedInfo={bannedInfo}
                 onSignIn={signInWithGoogle}
                 onRetryProfile={retryProfileLoad}
                 onSignOut={signOut}

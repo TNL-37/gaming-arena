@@ -351,6 +351,11 @@ export default function LudoGame({
       setRolling(false);
       setOnlineBusy(false);
       if (!res?.ok) {
+        if (res?.error === 'account_banned') {
+          setOnlineError('Your account has been suspended.');
+          onSyncWalletRef.current?.();
+          return;
+        }
         setOnlineError('Could not roll dice. Please retry.');
         return;
       }
@@ -415,6 +420,11 @@ export default function LudoGame({
     });
     setOnlineBusy(false);
     if (!res?.ok) {
+      if (res?.error === 'account_banned') {
+        setOnlineError('Your account has been suspended.');
+        onSyncWalletRef.current?.();
+        return;
+      }
       setOnlineError('Move rejected by server.');
       return;
     }
@@ -443,6 +453,7 @@ export default function LudoGame({
         activeRoom={onlineRoom}
         onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callLudoServer}
+        onSyncWallet={onSyncWallet}
         onBack={() => {
           prevStatusRef.current = null;
           setOnlineRoom(null);

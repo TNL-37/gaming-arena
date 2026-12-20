@@ -4,6 +4,7 @@ import { supabase, isSupabaseConfigured } from './supabaseClient';
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 
 function mapSessionError(code, fallback) {
+  if (code === 'account_banned') return 'Your account has been suspended.';
   if (code === 'insufficient_coins') return 'Not enough coins. Wait for your next free refill!';
   if (code === 'too_fast') return 'Match finished too fast to verify. Please play a full round.';
   if (code === 'rate_limited') return 'Too many wins in a minute. Take a short breather!';
@@ -19,6 +20,7 @@ function mapSessionError(code, fallback) {
 export function useAuth() {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [bannedInfo, setBannedInfo] = useState(null);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -45,6 +47,15 @@ export function useAuth() {
         if (Number.isFinite(parsedServerMs)) {
           setClockOffsetMs(parsedServerMs - Date.now());
         }
+      }
+
+      if (payload.is_banned === true || payload.error === 'account_banned') {
+        setBannedInfo({
+          reason: typeof payload.banned_reason === 'string' ? payload.banned_reason : '',
+          bannedAt: typeof payload.banned_at === 'string' ? payload.banned_at : null,
+        });
+      } else if (payload.is_banned === false) {
+        setBannedInfo(null);
       }
 
       const bonusAwarded = Number(payload.daily_bonus_awarded);
@@ -144,6 +155,7 @@ export function useAuth() {
   useEffect(() => {
     if (!supabase || !userId) {
       setProfile(null);
+      setBannedInfo(null);
       setClockOffsetMs(0);
       setDailyBonusNotice(null);
       setProfileLoading(false);
@@ -166,8 +178,15 @@ export function useAuth() {
           return;
         }
 
+        if (data && data.ok === false && data.error === 'account_banned') {
+          setProfile(null);
+          applyServerSnapshot(data);
+          return;
+        }
+
         if (data && data.ok === false && data.error === 'profile_not_found') {
           setProfile(null);
+          setBannedInfo(null);
           return;
         }
 
@@ -219,11 +238,48 @@ export function useAuth() {
       return;
     }
     setProfile(null);
+    setBannedInfo(null);
     setUser(null);
     setClockOffsetMs(0);
     setDailyBonusNotice(null);
     setProfileLoadError('');
   }, []);
+
+  const syncCloudWallet = useCallback(async () => {
+    if (!supabase || !userId) {
+      return { ok: false, skipped: true };
+    }
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return { ok: false, queued: true };
+    }
+    const callUserId = userId;
+    syncInFlightRef.current = true;
+    let lastResult = { ok: false, error: 'sync_failed' };
+    try {
+      do {
+        syncQueuedRef.current = false;
+        const { data, error } = await supabase.rpc('sync_wallet');
+        if (activeUserRef.current !== callUserId) {
+          return { ok: false, cancelled: true };
+        }
+        if (data?.error === 'account_banned') {
+          applyServerSnapshot(data);
+          lastResult = { ok: false, error: 'account_banned' };
+        } else if (error || !data?.ok) {
+          lastResult = { ok: false, error: data?.error || 'sync_failed' };
+        } else {
+          applyServerSnapshot(data);
+          lastResult = { ok: true, data };
+        }
+      } while (syncQueuedRef.current && activeUserRef.current === callUserId);
+      return lastResult;
+    } catch {
+      return { ok: false, error: 'network_error' };
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [userId, applyServerSnapshot]);
 
   const createProfile = useCallback(
     async (rawUsername) => {
@@ -257,7 +313,14 @@ export function useAuth() {
           if (error.code === '22023') {
             return {
               ok: false,
-              error: error.message || 'Invalid username format.',
+              error: error.message || 'That username is not allowed.',
+            };
+          }
+          if (error.code === '42501') {
+            syncCloudWallet();
+            return {
+              ok: false,
+              error: error.message || 'This account is suspended.',
             };
           }
           return { ok: false, error: 'Could not save username. Please try again.' };
@@ -270,41 +333,8 @@ export function useAuth() {
         return { ok: false, error: 'Network error while saving username. Please retry.' };
       }
     },
-    [userId, applyServerSnapshot]
+    [userId, applyServerSnapshot, syncCloudWallet]
   );
-
-  const syncCloudWallet = useCallback(async () => {
-    if (!supabase || !userId) {
-      return { ok: false, skipped: true };
-    }
-    if (syncInFlightRef.current) {
-      syncQueuedRef.current = true;
-      return { ok: false, queued: true };
-    }
-    const callUserId = userId;
-    syncInFlightRef.current = true;
-    let lastResult = { ok: false, error: 'sync_failed' };
-    try {
-      do {
-        syncQueuedRef.current = false;
-        const { data, error } = await supabase.rpc('sync_wallet');
-        if (activeUserRef.current !== callUserId) {
-          return { ok: false, cancelled: true };
-        }
-        if (error || !data?.ok) {
-          lastResult = { ok: false, error: data?.error || 'sync_failed' };
-        } else {
-          applyServerSnapshot(data);
-          lastResult = { ok: true, data };
-        }
-      } while (syncQueuedRef.current && activeUserRef.current === callUserId);
-      return lastResult;
-    } catch {
-      return { ok: false, error: 'network_error' };
-    } finally {
-      syncInFlightRef.current = false;
-    }
-  }, [userId, applyServerSnapshot]);
 
   const startGameSession = useCallback(
     async (gameId, mode = 'default') => {
@@ -326,6 +356,9 @@ export function useAuth() {
         }
         applyServerSnapshot(data);
         if (!data.ok) {
+          if (data.error === 'account_banned') {
+            syncCloudWallet();
+          }
           return {
             ok: false,
             error: data.error,
@@ -347,7 +380,7 @@ export function useAuth() {
         };
       }
     },
-    [userId, applyServerSnapshot]
+    [userId, applyServerSnapshot, syncCloudWallet]
   );
 
   const finishGameSession = useCallback(
@@ -389,6 +422,9 @@ export function useAuth() {
             coins: Number(data.coins) || 0,
           };
         }
+        if (data.error === 'account_banned') {
+          syncCloudWallet();
+        }
         return {
           ok: false,
           error: data.error,
@@ -402,7 +438,7 @@ export function useAuth() {
         };
       }
     },
-    [userId, applyServerSnapshot]
+    [userId, applyServerSnapshot, syncCloudWallet]
   );
 
   const retryProfileLoad = useCallback(() => {
@@ -422,6 +458,8 @@ export function useAuth() {
     user,
     profile,
     isAdmin: Boolean(profile?.is_admin),
+    isBanned: Boolean(bannedInfo),
+    bannedInfo,
     clockOffsetMs,
     authLoading,
     profileLoading,
@@ -437,6 +475,6 @@ export function useAuth() {
     syncCloudWallet,
     startGameSession,
     finishGameSession,
-    needsUsername: Boolean(user && !profileLoading && !profile && !profileLoadError),
+    needsUsername: Boolean(user && !profileLoading && !profile && !profileLoadError && !bannedInfo),
   };
 }

@@ -229,6 +229,11 @@ export default function DotsAndBoxesGame({
         });
         setOnlineBusy(false);
         if (!res?.ok) {
+          if (res?.error === 'account_banned') {
+            setOnlineError('Your account has been suspended.');
+            onSyncWalletRef.current?.();
+            return;
+          }
           setOnlineError(
             res?.error === 'not_your_turn' ? 'Wait for your turn.' : 'Move rejected by server.'
           );
@@ -294,6 +299,7 @@ export default function DotsAndBoxesGame({
         activeRoom={onlineRoom}
         onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callDotsServer}
+        onSyncWallet={onSyncWallet}
         onBack={() => {
           prevStatusRef.current = null;
           setOnlineRoom(null);

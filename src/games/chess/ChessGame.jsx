@@ -263,6 +263,11 @@ export default function ChessGame({
         });
         setOnlineBusy(false);
         if (!res?.ok) {
+          if (res?.error === 'account_banned') {
+            setOnlineError('Your account has been suspended.');
+            onSyncWalletRef.current?.();
+            return false;
+          }
           setOnlineError(res?.error === 'not_your_turn' ? 'Wait for your turn.' : 'Move rejected by server.');
           return false;
         }
@@ -337,6 +342,9 @@ export default function ChessGame({
       setOnlineBusy(false);
       if (res?.ok) {
         applyOnlineRoom(res.room);
+      } else if (res?.error === 'account_banned') {
+        setOnlineError('Your account has been suspended.');
+        onSyncWalletRef.current?.();
       } else {
         setOnlineError('Could not resign. Please retry.');
       }
@@ -362,6 +370,9 @@ export default function ChessGame({
     setOnlineBusy(false);
     if (res?.ok) {
       applyOnlineRoom(res.room);
+    } else if (res?.error === 'account_banned') {
+      setOnlineError('Your account has been suspended.');
+      onSyncWalletRef.current?.();
     } else {
       setOnlineError('Opponent still has time left.');
     }
@@ -381,6 +392,7 @@ export default function ChessGame({
           applyOnlineRoom(room);
         }}
         onCallServer={callChessServer}
+        onSyncWallet={onSyncWallet}
         onBack={() => {
           prevStatusRef.current = null;
           setOnlineRoom(null);
