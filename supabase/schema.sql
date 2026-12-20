@@ -2173,3 +2173,6 @@ GRANT EXECUTE ON FUNCTION public.online_join_ludo_room(text, uuid) TO service_ro
 GRANT EXECUTE ON FUNCTION public.online_commit_ludo_state(text, integer, jsonb, jsonb, uuid, boolean, jsonb) TO service_role;
 
 COMMIT;
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL ON TABLE public.profiles, public.leaderboard_scores, public.game_rooms, public.game_tickets TO service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
