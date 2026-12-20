@@ -27,7 +27,13 @@ export function useAuth() {
   const [reloadCount, setReloadCount] = useState(0);
 
   const userId = user?.id ?? null;
+  const activeUserRef = useRef(userId);
   const syncInFlightRef = useRef(false);
+  const syncQueuedRef = useRef(false);
+
+  useEffect(() => {
+    activeUserRef.current = userId;
+  }, [userId]);
 
   const applyServerSnapshot = useCallback(
     (payload) => {
@@ -236,17 +242,31 @@ export function useAuth() {
   );
 
   const syncCloudWallet = useCallback(async () => {
-    if (!supabase || !userId || syncInFlightRef.current) {
+    if (!supabase || !userId) {
       return { ok: false, skipped: true };
     }
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return { ok: false, queued: true };
+    }
+    const callUserId = userId;
     syncInFlightRef.current = true;
+    let lastResult = { ok: false, error: 'sync_failed' };
     try {
-      const { data, error } = await supabase.rpc('sync_wallet');
-      if (error || !data?.ok) {
-        return { ok: false, error: data?.error || 'sync_failed' };
-      }
-      applyServerSnapshot(data);
-      return { ok: true, data };
+      do {
+        syncQueuedRef.current = false;
+        const { data, error } = await supabase.rpc('sync_wallet');
+        if (activeUserRef.current !== callUserId) {
+          return { ok: false, cancelled: true };
+        }
+        if (error || !data?.ok) {
+          lastResult = { ok: false, error: data?.error || 'sync_failed' };
+        } else {
+          applyServerSnapshot(data);
+          lastResult = { ok: true, data };
+        }
+      } while (syncQueuedRef.current && activeUserRef.current === callUserId);
+      return lastResult;
     } catch {
       return { ok: false, error: 'network_error' };
     } finally {
