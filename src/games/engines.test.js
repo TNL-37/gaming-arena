@@ -65,6 +65,8 @@ describe('Coin Wallet Engine (Validation & Fake Clock)', () => {
     expect(parseAndValidateWallet('{"coins":99999,"lastRefillAt":999999999}', now)).toEqual({
       coins: MAX_COINS,
       lastRefillAt: now,
+      streak: 0,
+      bestStreak: 0,
     });
   });
 

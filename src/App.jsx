@@ -8,6 +8,7 @@ import SudokuGame from './games/sudoku/SudokuGame';
 import SolitaireGame from './games/solitaire/SolitaireGame';
 import LudoGame from './games/ludo/LudoGame';
 import DotsAndBoxesGame from './games/dots-and-boxes/DotsAndBoxesGame';
+import ChessGame from './games/chess/ChessGame';
 
 const GAMES = [
   {
@@ -103,9 +104,9 @@ const GAMES = [
     instructions: [
       'Choose 2–4 players, customize names, and toggle Human or Bot.',
       'Roll a 6 to move a token out of your home yard onto the board.',
-      'Landing on an opponent on a non-safe tile sends them back to their yard.',
-      'Rolling a 6, capturing a token, or reaching home grants an extra turn.',
-      'First player to get all 4 tokens into the center home wins!',
+      'Starred squares are SAFE — tokens cannot be cut there.',
+      'Landing on an opponent on a non-safe tile cuts them back to their yard.',
+      'Rolling a 6, cutting a token, or reaching home grants an extra turn.',
     ],
   },
   {
@@ -122,6 +123,22 @@ const GAMES = [
       'Take turns clicking between two adjacent dots to draw a line.',
       'Completing the 4th side of a box claims it and grants an extra turn.',
       'Player with the most boxes when the grid is full wins!',
+    ],
+  },
+  {
+    id: 'chess',
+    title: 'CHESS',
+    mode: 'multi',
+    players: '1P VS BOT • 2P',
+    cost: 150,
+    desc: 'Classic strategy. Challenge the AI or pass & play.',
+    icon: '♟️',
+    color: '#10b981',
+    instructions: [
+      'Play against the AI bot (Easy, Medium, or Hard) or 2-Player Pass & Play.',
+      'Click a piece to see its legal moves, then click a highlighted square.',
+      'Pawns automatically promote to a Queen on the final rank.',
+      'Use UNDO to take back a move or RESIGN to concede.',
     ],
   },
 ];
@@ -147,7 +164,7 @@ function HomeHub({ coins, spendCoins }) {
         <div className="hero-kicker">★ ARCADE ★</div>
         <h1 className="hero-title">GAMING ARENA</h1>
         <div className="hero-subtitle">
-          7 CLASSIC GAMES • 100% OFFLINE • PASS &amp; PLAY
+          8 CLASSIC GAMES • WIN REFUNDS &amp; STREAK MULTIPLIERS
         </div>
       </header>
 
@@ -156,7 +173,7 @@ function HomeHub({ coins, spendCoins }) {
           className={`pixel-tab ${filter === 'all' ? 'active' : ''}`}
           onClick={() => setFilter('all')}
         >
-          ALL GAMES (7)
+          ALL GAMES (8)
         </button>
         <button
           className={`pixel-tab ${filter === 'single' ? 'active' : ''}`}
@@ -168,7 +185,7 @@ function HomeHub({ coins, spendCoins }) {
           className={`pixel-tab ${filter === 'multi' ? 'active' : ''}`}
           onClick={() => setFilter('multi')}
         >
-          MULTIPLAYER (2)
+          MULTIPLAYER (3)
         </button>
       </div>
 
@@ -208,17 +225,31 @@ function HomeHub({ coins, spendCoins }) {
   );
 }
 
-function GameShell({ game }) {
+function GameShell({ game, recordWin, recordLoss }) {
   const [showHelp, setShowHelp] = useState(false);
+  const [rewardBanner, setRewardBanner] = useState('');
+
+  const handleMatchEnd = (won) => {
+    if (won) {
+      const { payout, multiplier, streak } = recordWin(game.cost);
+      setRewardBanner(
+        `🪙 +${payout} COINS REFUNDED (${multiplier.toFixed(2)}x • 🔥 ${streak} STREAK)`
+      );
+    } else {
+      recordLoss();
+      setRewardBanner('');
+    }
+  };
 
   const renderGame = () => {
-    if (game.id === 'snake') return <SnakeGame />;
-    if (game.id === '2048') return <Game2048 />;
-    if (game.id === 'minesweeper') return <MinesweeperGame />;
-    if (game.id === 'sudoku') return <SudokuGame />;
-    if (game.id === 'solitaire') return <SolitaireGame />;
-    if (game.id === 'ludo') return <LudoGame />;
-    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame />;
+    if (game.id === 'snake') return <SnakeGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === '2048') return <Game2048 onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'minesweeper') return <MinesweeperGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'sudoku') return <SudokuGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'solitaire') return <SolitaireGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'ludo') return <LudoGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'chess') return <ChessGame onMatchEnd={handleMatchEnd} />;
     return null;
   };
 
@@ -239,6 +270,23 @@ function GameShell({ game }) {
           ? HOW TO PLAY
         </button>
       </div>
+
+      {rewardBanner && (
+        <div
+          style={{
+            margin: '0 auto 12px',
+            padding: '8px 14px',
+            background: '#14532d',
+            border: '2px solid #22c55e',
+            color: '#bbf7d0',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '10px',
+            textAlign: 'center',
+          }}
+        >
+          {rewardBanner}
+        </div>
+      )}
 
       <div className="game-stage">{renderGame()}</div>
 
@@ -327,13 +375,15 @@ function GameShell({ game }) {
 }
 
 export default function App() {
-  const { coins, maxCoins, nextRefillText, spendCoins } = useCoinWallet();
+  const { coins, maxCoins, streak, nextRefillText, spendCoins, recordWin, recordLoss } =
+    useCoinWallet();
 
   return (
     <BrowserRouter>
       <nav className="arcade-topbar">
         <Link to="/" className="topbar-left">
           🪙 {coins} / {maxCoins} • {nextRefillText}
+          {streak > 0 ? ` • 🔥 ${streak} STREAK` : ''}
         </Link>
         <span className="topbar-badge">OFFLINE MODE</span>
       </nav>
@@ -347,7 +397,13 @@ export default function App() {
           <Route
             key={game.id}
             path={`/${game.id}`}
-            element={<GameShell game={game} />}
+            element={
+              <GameShell
+                game={game}
+                recordWin={recordWin}
+                recordLoss={recordLoss}
+              />
+            }
           />
         ))}
       </Routes>

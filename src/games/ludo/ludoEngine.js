@@ -36,6 +36,20 @@ export const YARD_SPOTS = {
 
 export const SAFE_GLOBAL_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
 
+export const SAFE_COORD_KEYS = new Set(
+  Array.from(SAFE_GLOBAL_INDICES).map((idx) => {
+    const [r, c] = OUTER_TRACK[idx];
+    return `${r}-${c}`;
+  })
+);
+
+export const START_COORD_COLORS = Object.fromEntries(
+  PLAYER_SLOTS.map((slot) => {
+    const [r, c] = OUTER_TRACK[slot.startIdx];
+    return [`${r}-${c}`, slot.color];
+  })
+);
+
 export function getTokenCoord(slotId, step, tokenIdx) {
   if (step === -1) return YARD_SPOTS[slotId][tokenIdx];
   if (step >= 0 && step <= 50) {
@@ -46,6 +60,15 @@ export function getTokenCoord(slotId, step, tokenIdx) {
     return HOME_PATHS[slotId][step - 51];
   }
   return [7, 7];
+}
+
+export function getStepSequence(fromStep, rolledValue) {
+  if (fromStep === -1) return [0];
+  const steps = [];
+  for (let s = fromStep + 1; s <= fromStep + rolledValue; s++) {
+    steps.push(s);
+  }
+  return steps;
 }
 
 export function getMovableTokens(tokens, dice) {
@@ -62,6 +85,7 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
   const step = current.tokens[tokenIdx];
   const newStep = step === -1 ? 0 : step + rolledValue;
   let captured = false;
+  const capturedNames = [];
 
   const nextPlayers = players.map((p, pIdx) => {
     if (pIdx === turnIdx) {
@@ -82,6 +106,7 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
             const oppGlobal = (PLAYER_SLOTS[opp.slotId].startIdx + oppStep) % 52;
             if (oppGlobal === myGlobal) {
               captured = true;
+              capturedNames.push(opp.name);
               return -1;
             }
           }
@@ -91,10 +116,11 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
     }
   }
 
+  const reachedHome = newStep === 56;
   const won = nextPlayers[turnIdx].tokens.every((t) => t === 56);
-  const extraTurn = rolledValue === 6 || captured || newStep === 56;
+  const extraTurn = rolledValue === 6 || captured || reachedHome;
 
-  return { nextPlayers, captured, won, extraTurn };
+  return { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn };
 }
 
 export function chooseBestBotToken(players, turnIdx, movable, dice) {

@@ -6,6 +6,8 @@ import {
   parseAndValidateWallet,
   syncWallet,
   spendFromWallet,
+  rewardWinInWallet,
+  resetStreakInWallet,
   formatNextRefillText,
 } from './walletEngine';
 
@@ -60,10 +62,31 @@ export function useCoinWallet() {
     return ok;
   }, []);
 
+  const recordWin = useCallback((entryCost) => {
+    const current = Date.now();
+    const result = rewardWinInWallet(loadWallet(current), entryCost, current);
+    saveWallet(result.wallet);
+    setWallet(result.wallet);
+    setNow(current);
+    return result;
+  }, []);
+
+  const recordLoss = useCallback(() => {
+    const current = Date.now();
+    const nextWallet = resetStreakInWallet(loadWallet(current), current);
+    saveWallet(nextWallet);
+    setWallet(nextWallet);
+    setNow(current);
+  }, []);
+
   return {
     coins: wallet.coins,
     maxCoins: MAX_COINS,
+    streak: wallet.streak,
+    bestStreak: wallet.bestStreak,
     nextRefillText: formatNextRefillText(wallet, now),
     spendCoins,
+    recordWin,
+    recordLoss,
   };
 }

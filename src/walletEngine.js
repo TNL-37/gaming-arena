@@ -7,7 +7,14 @@ export function createDefaultWallet(now = Date.now()) {
   return {
     coins: MAX_COINS,
     lastRefillAt: now,
+    streak: 0,
+    bestStreak: 0,
   };
+}
+
+export function getStreakMultiplier(streak) {
+  if (streak <= 1) return 1.0;
+  return Math.min(2.0, 1 + (streak - 1) * 0.25);
 }
 
 export function parseAndValidateWallet(raw, now = Date.now()) {
@@ -27,9 +34,20 @@ export function parseAndValidateWallet(raw, now = Date.now()) {
     ) {
       return createDefaultWallet(now);
     }
+    const streak =
+      typeof parsed.streak === 'number' && Number.isFinite(parsed.streak)
+        ? Math.max(0, Math.floor(parsed.streak))
+        : 0;
+    const bestStreak =
+      typeof parsed.bestStreak === 'number' && Number.isFinite(parsed.bestStreak)
+        ? Math.max(streak, Math.floor(parsed.bestStreak))
+        : streak;
+
     return {
       coins: Math.max(0, Math.min(MAX_COINS, Math.floor(parsed.coins))),
       lastRefillAt: Math.min(now, parsed.lastRefillAt),
+      streak,
+      bestStreak,
     };
   } catch {
     return createDefaultWallet(now);
@@ -39,16 +57,18 @@ export function parseAndValidateWallet(raw, now = Date.now()) {
 export function syncWallet(wallet, now = Date.now()) {
   const safeCoins = Math.max(0, Math.min(MAX_COINS, Number(wallet?.coins) || 0));
   const lastRefillAt = Number(wallet?.lastRefillAt) || now;
+  const streak = Math.max(0, Math.floor(Number(wallet?.streak) || 0));
+  const bestStreak = Math.max(streak, Math.floor(Number(wallet?.bestStreak) || 0));
 
   if (safeCoins >= MAX_COINS) {
-    return { coins: MAX_COINS, lastRefillAt: now };
+    return { coins: MAX_COINS, lastRefillAt: now, streak, bestStreak };
   }
 
   const elapsed = Math.max(0, now - lastRefillAt);
   const ticks = Math.floor(elapsed / REFILL_INTERVAL_MS);
 
   if (ticks <= 0) {
-    return { coins: safeCoins, lastRefillAt };
+    return { coins: safeCoins, lastRefillAt, streak, bestStreak };
   }
 
   const nextCoins = Math.min(MAX_COINS, safeCoins + ticks * REFILL_AMOUNT);
@@ -58,6 +78,8 @@ export function syncWallet(wallet, now = Date.now()) {
   return {
     coins: nextCoins,
     lastRefillAt: nextLastRefillAt,
+    streak,
+    bestStreak,
   };
 }
 
@@ -73,9 +95,39 @@ export function spendFromWallet(wallet, amount, now = Date.now()) {
   return {
     ok: true,
     wallet: {
+      ...synced,
       coins: nextCoins,
       lastRefillAt: wasFull ? now : synced.lastRefillAt,
     },
+  };
+}
+
+export function rewardWinInWallet(wallet, entryCost, now = Date.now()) {
+  const synced = syncWallet(wallet, now);
+  const nextStreak = synced.streak + 1;
+  const multiplier = getStreakMultiplier(nextStreak);
+  const safeCost = Math.max(0, Math.floor(Number(entryCost) || 0));
+  const payout = Math.round(safeCost * multiplier);
+  const nextCoins = Math.min(MAX_COINS, synced.coins + payout);
+
+  return {
+    payout,
+    multiplier,
+    streak: nextStreak,
+    wallet: {
+      coins: nextCoins,
+      lastRefillAt: nextCoins >= MAX_COINS ? now : synced.lastRefillAt,
+      streak: nextStreak,
+      bestStreak: Math.max(synced.bestStreak, nextStreak),
+    },
+  };
+}
+
+export function resetStreakInWallet(wallet, now = Date.now()) {
+  const synced = syncWallet(wallet, now);
+  return {
+    ...synced,
+    streak: 0,
   };
 }
 

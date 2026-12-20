@@ -1,8 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   PLAYER_SLOTS,
+  SAFE_COORD_KEYS,
+  START_COORD_COLORS,
   getTokenCoord,
+  getStepSequence,
   getMovableTokens,
   applyTokenMove,
   chooseBestBotToken,
@@ -60,7 +63,7 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
   );
 }
 
-export default function LudoGame() {
+export default function LudoGame({ onMatchEnd }) {
   const [phase, setPhase] = useState('SETUP');
   const [playerCount, setPlayerCount] = useState(2);
   const [configs, setConfigs] = useState(
@@ -77,12 +80,25 @@ export default function LudoGame() {
   const [dice, setDice] = useState(null);
   const [displayDice, setDisplayDice] = useState(1);
   const [isRolling, setIsRolling] = useState(false);
+  const [isAnimating, setIsAnimating] = useState(false);
+  const [homeBurst, setHomeBurst] = useState(null);
+  const [eventBanner, setEventBanner] = useState('');
   const [message, setMessage] = useState('');
+
+  const timersRef = useRef([]);
+
+  const clearTimers = useCallback(() => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => () => clearTimers(), [clearTimers]);
 
   const activeSlots =
     playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
 
   const startGame = () => {
+    clearTimers();
     const initialized = activeSlots.map((slotId) => {
       const cfg = configs[slotId];
       return {
@@ -96,6 +112,9 @@ export default function LudoGame() {
     setDice(null);
     setDisplayDice(1);
     setIsRolling(false);
+    setIsAnimating(false);
+    setHomeBurst(null);
+    setEventBanner('');
     setMessage(`${initialized[0].name}'S TURN — ROLL THE DICE!`);
     setPhase('PLAYING');
   };
@@ -117,27 +136,66 @@ export default function LudoGame() {
 
   const moveToken = useCallback(
     (tokenIdx, rolledValue) => {
-      const { nextPlayers, won, extraTurn } = applyTokenMove(
-        players,
-        turnIdx,
-        tokenIdx,
-        rolledValue
-      );
-      setPlayers(nextPlayers);
+      if (isAnimating) return;
+      const current = players[turnIdx];
+      const fromStep = current.tokens[tokenIdx];
+      const steps = getStepSequence(fromStep, rolledValue);
 
-      if (won) {
-        setPhase('OVER');
-        setMessage(`🏆 ${nextPlayers[turnIdx].name} WINS!`);
-        return;
-      }
+      setIsAnimating(true);
 
-      advanceTurn(nextPlayers, extraTurn);
+      steps.forEach((intermediateStep, i) => {
+        const isLast = i === steps.length - 1;
+        const t = setTimeout(() => {
+          if (!isLast) {
+            setPlayers((prev) =>
+              prev.map((p, pIdx) => {
+                if (pIdx !== turnIdx) return p;
+                const updated = [...p.tokens];
+                updated[tokenIdx] = intermediateStep;
+                return { ...p, tokens: updated };
+              })
+            );
+            return;
+          }
+
+          const { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn } =
+            applyTokenMove(players, turnIdx, tokenIdx, rolledValue);
+          setPlayers(nextPlayers);
+          setIsAnimating(false);
+
+          if (reachedHome) {
+            setHomeBurst(current.color);
+            setEventBanner(`🏠 ${current.name} REACHED HOME!`);
+            const bt = setTimeout(() => {
+              setHomeBurst(null);
+              setEventBanner('');
+            }, 1300);
+            timersRef.current.push(bt);
+          } else if (captured) {
+            setEventBanner(`💥 ${current.name} CUT ${capturedNames.join(', ')}!`);
+            const ct = setTimeout(() => setEventBanner(''), 1300);
+            timersRef.current.push(ct);
+          }
+
+          if (won) {
+            setPhase('OVER');
+            setMessage(`🏆 ${nextPlayers[turnIdx].name} WINS!`);
+            const humanWon = !nextPlayers[turnIdx].isBot;
+            onMatchEnd?.(humanWon);
+            return;
+          }
+
+          advanceTurn(nextPlayers, extraTurn);
+        }, (i + 1) * 110);
+
+        timersRef.current.push(t);
+      });
     },
-    [players, turnIdx, advanceTurn]
+    [isAnimating, players, turnIdx, advanceTurn, onMatchEnd]
   );
 
   const handleRoll = useCallback(() => {
-    if (phase !== 'PLAYING' || dice !== null || isRolling) return;
+    if (phase !== 'PLAYING' || dice !== null || isRolling || isAnimating) return;
     const current = players[turnIdx];
     const finalRoll = Math.floor(Math.random() * 6) + 1;
 
@@ -157,24 +215,26 @@ export default function LudoGame() {
         const movable = getMovableTokens(current.tokens, finalRoll);
         if (movable.length === 0) {
           setMessage(`${current.name} ROLLED ${finalRoll} — NO MOVES!`);
-          setTimeout(() => advanceTurn(players, false), 750);
+          const t = setTimeout(() => advanceTurn(players, false), 700);
+          timersRef.current.push(t);
         } else if (movable.length === 1 && !current.isBot) {
           setMessage(`${current.name} ROLLED ${finalRoll}!`);
-          setTimeout(() => moveToken(movable[0], finalRoll), 350);
+          const t = setTimeout(() => moveToken(movable[0], finalRoll), 300);
+          timersRef.current.push(t);
         } else {
           setMessage(`${current.name} ROLLED ${finalRoll} — PICK A TOKEN`);
         }
       }
-    }, 75);
-  }, [phase, dice, isRolling, players, turnIdx, advanceTurn, moveToken]);
+    }, 70);
+  }, [phase, dice, isRolling, isAnimating, players, turnIdx, advanceTurn, moveToken]);
 
   useEffect(() => {
-    if (phase !== 'PLAYING' || players.length === 0 || isRolling) return;
+    if (phase !== 'PLAYING' || players.length === 0 || isRolling || isAnimating) return;
     const current = players[turnIdx];
     if (!current.isBot) return;
 
     if (dice === null) {
-      const t = setTimeout(() => handleRoll(), 550);
+      const t = setTimeout(() => handleRoll(), 500);
       return () => clearTimeout(t);
     }
 
@@ -183,10 +243,10 @@ export default function LudoGame() {
       const t = setTimeout(() => {
         const best = chooseBestBotToken(players, turnIdx, movable, dice);
         moveToken(best, dice);
-      }, 650);
+      }, 550);
       return () => clearTimeout(t);
     }
-  }, [phase, players, turnIdx, dice, isRolling, handleRoll, moveToken]);
+  }, [phase, players, turnIdx, dice, isRolling, isAnimating, handleRoll, moveToken]);
 
   if (phase === 'SETUP') {
     return (
@@ -271,12 +331,12 @@ export default function LudoGame() {
       const [r, c] = getTokenCoord(p.slotId, step, tIdx);
       const key = `${r}-${c}`;
       if (!tokenMap[key]) tokenMap[key] = [];
-      tokenMap[key].push({ pIdx, tIdx, color: p.color });
+      tokenMap[key].push({ pIdx, tIdx, color: p.color, step });
     });
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
       <style>{`
         @keyframes ludoDiceShake {
           0% { transform: rotate(0deg) scale(1); }
@@ -285,17 +345,41 @@ export default function LudoGame() {
           75% { transform: rotate(-10deg) scale(1.06); }
           100% { transform: rotate(0deg) scale(1); }
         }
+        @keyframes ludoHomePulse {
+          0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.9); }
+          50% { transform: scale(1.25); box-shadow: 0 0 22px 6px rgba(250, 204, 21, 0.85); }
+          100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0); }
+        }
+        @keyframes ludoTokenPulse {
+          0%, 100% { transform: scale(1); }
+          50% { transform: scale(1.16); }
+        }
       `}</style>
 
       <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '11px', color: currentPlayer.color, textAlign: 'center' }}>
         {message}
       </div>
 
+      {eventBanner && (
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '11px',
+            color: '#0f172a',
+            background: '#facc15',
+            padding: '6px 12px',
+            border: '2px solid #000',
+          }}
+        >
+          {eventBanner}
+        </div>
+      )}
+
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(15, 24px)',
-          gridTemplateRows: 'repeat(15, 24px)',
+          gridTemplateColumns: 'repeat(15, 28px)',
+          gridTemplateRows: 'repeat(15, 28px)',
           background: '#0b1021',
           border: '4px solid #3b82f6',
           maxWidth: '100%',
@@ -304,6 +388,11 @@ export default function LudoGame() {
       >
         {Array.from({ length: 15 }).map((_, r) =>
           Array.from({ length: 15 }).map((__, c) => {
+            const key = `${r}-${c}`;
+            const isSafe = SAFE_COORD_KEYS.has(key);
+            const startColor = START_COORD_COLORS[key];
+            const isCenterHome = r === 7 && c === 7;
+
             let bg = '#0e1630';
             if (r < 6 && c < 6) bg = '#3d1522';
             else if (r < 6 && c > 8) bg = '#123824';
@@ -314,29 +403,57 @@ export default function LudoGame() {
             else if (c === 7 && r >= 1 && r <= 5) bg = '#22c55e44';
             else if (r === 7 && c >= 9 && c <= 13) bg = '#facc1544';
             else if (c === 7 && r >= 9 && r <= 13) bg = '#3b82f644';
+            else if (startColor) bg = `${startColor}55`;
+            else if (isSafe) bg = '#1e3a5f';
 
-            const cellTokens = tokenMap[`${r}-${c}`] || [];
+            const cellTokens = tokenMap[key] || [];
+            const isStacked = cellTokens.length > 1;
+            const tokenSize = cellTokens.length === 1 ? 18 : cellTokens.length <= 4 ? 11 : 9;
 
             return (
               <div
-                key={`${r}-${c}`}
+                key={key}
                 style={{
-                  width: '24px',
-                  height: '24px',
-                  background: bg,
-                  border: '1px solid #1e2a54',
-                  display: 'flex',
+                  width: '28px',
+                  height: '28px',
+                  background: isCenterHome && homeBurst ? homeBurst : bg,
+                  border: isSafe ? '1px solid #facc15' : '1px solid #1e2a54',
+                  display: isStacked ? 'grid' : 'flex',
+                  gridTemplateColumns: isStacked ? 'repeat(2, 1fr)' : undefined,
+                  placeItems: 'center',
                   alignItems: 'center',
                   justifyContent: 'center',
                   position: 'relative',
+                  padding: isStacked ? '1px' : 0,
+                  gap: isStacked ? '1px' : 0,
+                  animation: isCenterHome && homeBurst ? 'ludoHomePulse 0.6s ease-in-out 2' : 'none',
                 }}
               >
-                {cellTokens.map((tok, i) => {
+                {isSafe && cellTokens.length === 0 && (
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      color: startColor || '#facc15',
+                      lineHeight: 1,
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    ★
+                  </span>
+                )}
+                {isCenterHome && cellTokens.length === 0 && (
+                  <span style={{ fontSize: '13px', lineHeight: 1, pointerEvents: 'none' }}>
+                    🏆
+                  </span>
+                )}
+
+                {cellTokens.map((tok) => {
                   const isMine = tok.pIdx === turnIdx;
                   const canClick =
                     phase === 'PLAYING' &&
                     !currentPlayer.isBot &&
                     !isRolling &&
+                    !isAnimating &&
                     isMine &&
                     movable.includes(tok.tIdx);
 
@@ -344,16 +461,17 @@ export default function LudoGame() {
                     <button
                       key={`${tok.pIdx}-${tok.tIdx}`}
                       onClick={() => canClick && moveToken(tok.tIdx, dice)}
+                      title={`Player ${tok.pIdx + 1} Token ${tok.tIdx + 1}`}
                       style={{
-                        width: '16px',
-                        height: '16px',
+                        width: `${tokenSize}px`,
+                        height: `${tokenSize}px`,
                         borderRadius: '50%',
                         background: tok.color,
-                        border: canClick ? '2px solid #fff' : '2px solid #000',
+                        border: canClick ? '2px solid #fff' : '1.5px solid #000',
                         boxShadow: canClick ? '0 0 8px #fff' : 'none',
                         cursor: canClick ? 'pointer' : 'default',
                         padding: 0,
-                        position: i > 0 ? 'absolute' : 'static',
+                        animation: canClick ? 'ludoTokenPulse 0.7s infinite' : 'none',
                       }}
                     />
                   );
@@ -371,16 +489,24 @@ export default function LudoGame() {
               value={displayDice}
               rolling={isRolling}
               color={currentPlayer.color}
-              disabled={dice !== null || isRolling || currentPlayer.isBot}
+              disabled={dice !== null || isRolling || isAnimating || currentPlayer.isBot}
               onClick={handleRoll}
             />
             <button
               className="pixel-btn"
               style={{ width: 'auto', '--card-color': currentPlayer.color }}
-              disabled={dice !== null || isRolling || currentPlayer.isBot}
+              disabled={dice !== null || isRolling || isAnimating || currentPlayer.isBot}
               onClick={handleRoll}
             >
-              {isRolling ? 'ROLLING...' : currentPlayer.isBot ? 'BOT TURN' : dice ? 'PICK TOKEN' : 'ROLL DICE'}
+              {isRolling
+                ? 'ROLLING...'
+                : isAnimating
+                ? 'MOVING...'
+                : currentPlayer.isBot
+                ? 'BOT TURN'
+                : dice
+                ? 'PICK TOKEN'
+                : 'ROLL DICE'}
             </button>
           </div>
         )}
