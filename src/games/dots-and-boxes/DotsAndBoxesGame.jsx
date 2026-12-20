@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+﻿import { useState, useEffect, useCallback } from 'react';
+import { supabase, isSupabaseConfigured } from '../../supabaseClient';
+import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
 import {
   DEFAULT_PLAYERS,
@@ -9,8 +11,9 @@ import {
   getDotsRankings,
 } from './dotsEngine';
 
-export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
-  const [phase, setPhase] = useState('SETUP');
+export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCost = 150 }) {
+  const [phase, setPhase] = useState('SETUP'); // SETUP | ONLINE_LOBBY | PLAYING | OVER
+  const [mode, setMode] = useState('local'); // 'local' | 'online'
   const [playerCount, setPlayerCount] = useState(2);
   const [sizeIdx, setSizeIdx] = useState(0);
   const [configs, setConfigs] = useState(DEFAULT_PLAYERS);
@@ -18,11 +21,105 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   const selectedSize = BOARD_SIZES[sizeIdx];
   const gridSize = selectedSize.size;
 
+  // Local state
   const [players, setPlayers] = useState([]);
   const [board, setBoard] = useState(() => createBoardState(BOARD_SIZES[0].size));
   const [turnIdx, setTurnIdx] = useState(0);
 
+  // Online multiplayer state
+  const [currentUserId, setCurrentUserId] = useState(null);
+  const [onlineRoom, setOnlineRoom] = useState(null);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState('');
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    supabase.auth.getUser().then(({ data }) => {
+      setCurrentUserId(data?.user?.id ?? null);
+    });
+  }, []);
+
+  const callDotsServer = useCallback(
+    async (payload) => {
+      if (!supabase) return { ok: false, error: 'offline' };
+      const body =
+        payload.action === 'create'
+          ? { ...payload, gridSize: payload.gridSize ?? gridSize }
+          : payload;
+      const { data, error } = await supabase.functions.invoke('dots-server', {
+        body,
+      });
+      if (error) return { ok: false, error: error.message || 'server_error' };
+      return data || { ok: false, error: 'empty_response' };
+    },
+    [gridSize]
+  );
+
+  // Subscribe to active online room updates
+  useEffect(() => {
+    const roomCode = onlineRoom?.code;
+    if (!supabase || !roomCode) return undefined;
+
+    const channel = supabase
+      .channel(`dots-room-${roomCode}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'game_rooms',
+          filter: `code=eq.${roomCode}`,
+        },
+        (payload) => {
+          const updated = payload.new;
+          if (!updated) return;
+          setOnlineRoom(updated);
+          if (updated.status === 'playing') {
+            setPhase('PLAYING');
+          } else if (updated.status === 'finished') {
+            setPhase('OVER');
+          } else if (updated.status === 'cancelled') {
+            setOnlineRoom(null);
+            setPhase('ONLINE_LOBBY');
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [onlineRoom?.code]);
+
+  const isOnline = mode === 'online';
+  const onlineState = onlineRoom?.state || {};
+  const activeGridSize = isOnline ? (Number(onlineState.gridSize) || 5) : gridSize;
+  const activeSizeCfg =
+    BOARD_SIZES.find((s) => s.size === activeGridSize) || BOARD_SIZES[0];
+
+  const activePlayers = isOnline
+    ? (Array.isArray(onlineRoom?.players) ? onlineRoom.players : []).map((p) => ({
+        ...p,
+        name: p.username || 'player',
+        isBot: false,
+        score: Number(p.score) || 0,
+      }))
+    : players;
+
+  const activeBoard = isOnline
+    ? (onlineState.board || createBoardState(activeGridSize))
+    : board;
+
+  const activeTurnIdx = isOnline ? (Number(onlineState.turnIdx) || 0) : turnIdx;
+  const currentPlayer = activePlayers[activeTurnIdx];
+  const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId;
+
   const startGame = () => {
+    if (mode === 'online') {
+      setOnlineError('');
+      setPhase('ONLINE_LOBBY');
+      return;
+    }
     const active = configs.slice(0, playerCount).map((p, i) => ({
       ...p,
       name: p.name.trim() || `PLAYER ${i + 1}`,
@@ -40,8 +137,32 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   };
 
   const applyMove = useCallback(
-    (type, r, c) => {
+    async (type, r, c) => {
       if (phase !== 'PLAYING') return;
+
+      if (isOnline) {
+        if (!onlineRoom?.code || onlineBusy || !isMyOnlineTurn) return;
+        setOnlineBusy(true);
+        setOnlineError('');
+        const res = await callDotsServer({
+          action: 'move',
+          code: onlineRoom.code,
+          type,
+          r,
+          c,
+        });
+        setOnlineBusy(false);
+        if (!res?.ok) {
+          setOnlineError(
+            res?.error === 'not_your_turn' ? 'Wait for your turn.' : 'Move rejected by server.'
+          );
+          return;
+        }
+        setOnlineRoom(res.room);
+        if (res.room.status === 'finished') setPhase('OVER');
+        return;
+      }
+
       const result = applyLineMove(board, players, turnIdx, gridSize, type, r, c);
       if (!result) return;
 
@@ -59,11 +180,23 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
         setTurnIdx(result.nextTurnIdx);
       }
     },
-    [phase, board, players, turnIdx, gridSize, onMatchEnd]
+    [
+      phase,
+      isOnline,
+      onlineRoom?.code,
+      onlineBusy,
+      isMyOnlineTurn,
+      callDotsServer,
+      board,
+      players,
+      turnIdx,
+      gridSize,
+      onMatchEnd,
+    ]
   );
 
   useEffect(() => {
-    if (phase !== 'PLAYING' || players.length === 0) return;
+    if (isOnline || phase !== 'PLAYING' || players.length === 0) return;
     if (!players[turnIdx].isBot) return;
 
     const timer = setTimeout(() => {
@@ -72,7 +205,29 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
     }, 350);
 
     return () => clearTimeout(timer);
-  }, [phase, players, turnIdx, board, gridSize, applyMove]);
+  }, [isOnline, phase, players, turnIdx, board, gridSize, applyMove]);
+
+  if (phase === 'ONLINE_LOBBY') {
+    return (
+      <OnlineLobby
+        gameId="dots-and-boxes"
+        gameTitle="DOTS & BOXES"
+        entryCost={entryCost}
+        accentColor="#ec4899"
+        currentUserId={currentUserId}
+        activeRoom={onlineRoom}
+        onRoomChange={(room) => {
+          setOnlineRoom(room);
+          if (room?.status === 'playing') setPhase('PLAYING');
+        }}
+        onCallServer={callDotsServer}
+        onBack={() => {
+          setOnlineRoom(null);
+          setPhase('SETUP');
+        }}
+      />
+    );
+  }
 
   if (phase === 'SETUP') {
     return (
@@ -82,17 +237,28 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
         </h2>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          {[2, 3, 4].map((cnt) => (
+          <button
+            type="button"
+            className={`pixel-tab ${mode === 'local' ? 'active' : ''}`}
+            style={{ touchAction: 'manipulation' }}
+            onClick={() => setMode('local')}
+          >
+            {'\u{1F465}'} LOCAL / BOTS
+          </button>
+          {isSupabaseConfigured && (
             <button
-              key={cnt}
               type="button"
-              className={`pixel-tab ${playerCount === cnt ? 'active' : ''}`}
-              style={{ touchAction: 'manipulation' }}
-              onClick={() => setPlayerCount(cnt)}
+              className={`pixel-tab ${mode === 'online' ? 'active' : ''}`}
+              style={{
+                touchAction: 'manipulation',
+                borderColor: '#22d3ee',
+                color: mode === 'online' ? '#facc15' : '#22d3ee',
+              }}
+              onClick={() => setMode('online')}
             >
-              {cnt} PLAYERS
+              {'\u{1F310}'} ONLINE PVP
             </button>
-          ))}
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -109,103 +275,172 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
           ))}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
-          {configs.slice(0, playerCount).map((cfg, idx) => (
-            <div
-              key={idx}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '8px',
-                background: '#0b1021',
-                border: `3px solid ${cfg.color}`,
-                padding: '10px',
-              }}
-            >
-              <span style={{ width: '14px', height: '14px', background: cfg.color, flexShrink: 0 }} />
-              <input
-                value={cfg.name}
-                maxLength={12}
-                onChange={(e) =>
-                  setConfigs((prev) =>
-                    prev.map((c, i) => (i === idx ? { ...c, name: e.target.value } : c))
-                  )
-                }
-                style={{
-                  flex: 1,
-                  minWidth: '100px',
-                  background: '#131b36',
-                  color: '#fff',
-                  border: '2px solid #334a8a',
-                  padding: '6px 10px',
-                  fontFamily: 'var(--font-body)',
-                  fontSize: '20px',
-                }}
-              />
-              <button
-                type="button"
-                className={`pixel-tab ${cfg.isBot ? 'active' : ''}`}
-                style={{ padding: '8px 10px', touchAction: 'manipulation' }}
-                onClick={() =>
-                  setConfigs((prev) =>
-                    prev.map((c, i) => (i === idx ? { ...c, isBot: !c.isBot } : c))
-                  )
-                }
-              >
-                {cfg.isBot ? '\u{1F916} BOT' : '\u{1F464} HUMAN'}
-              </button>
+        {mode === 'local' && (
+          <>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+              {[2, 3, 4].map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  className={`pixel-tab ${playerCount === cnt ? 'active' : ''}`}
+                  style={{ touchAction: 'manipulation' }}
+                  onClick={() => setPlayerCount(cnt)}
+                >
+                  {cnt} PLAYERS
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
+              {configs.slice(0, playerCount).map((cfg, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                    background: '#0b1021',
+                    border: `3px solid ${cfg.color}`,
+                    padding: '10px',
+                  }}
+                >
+                  <span style={{ width: '14px', height: '14px', background: cfg.color, flexShrink: 0 }} />
+                  <input
+                    value={cfg.name}
+                    maxLength={12}
+                    onChange={(e) =>
+                      setConfigs((prev) =>
+                        prev.map((c, i) => (i === idx ? { ...c, name: e.target.value } : c))
+                      )
+                    }
+                    style={{
+                      flex: 1,
+                      minWidth: '100px',
+                      background: '#131b36',
+                      color: '#fff',
+                      border: '2px solid #334a8a',
+                      padding: '6px 10px',
+                      fontFamily: 'var(--font-body)',
+                      fontSize: '20px',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={`pixel-tab ${cfg.isBot ? 'active' : ''}`}
+                    style={{ padding: '8px 10px', touchAction: 'manipulation' }}
+                    onClick={() =>
+                      setConfigs((prev) =>
+                        prev.map((c, i) => (i === idx ? { ...c, isBot: !c.isBot } : c))
+                      )
+                    }
+                  >
+                    {cfg.isBot ? '\u{1F916} BOT' : '\u{1F464} HUMAN'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
 
         <button
           type="button"
           className="pixel-btn"
-          style={{ '--card-color': '#ec4899', touchAction: 'manipulation' }}
+          style={{
+            '--card-color': mode === 'online' ? '#22d3ee' : '#ec4899',
+            touchAction: 'manipulation',
+          }}
           onClick={startGame}
         >
-          START MATCH
+          {mode === 'online' ? 'OPEN ONLINE LOBBY' : 'START MATCH'}
         </button>
       </div>
     );
   }
 
-  const currentPlayer = players[turnIdx];
-  const { boxPx, dotPx } = selectedSize;
-  const rankings = getDotsRankings(players);
+  const { boxPx, dotPx } = activeSizeCfg;
+  const rankings = getDotsRankings(activePlayers);
   const isTie = rankings.length > 1 && rankings[0].detail === rankings[1].detail;
 
   const dotTrack = `clamp(8px, 3vw, ${dotPx}px)`;
-  const gridTrack = Array.from({ length: gridSize * 2 + 1 }, (_, i) =>
+  const gridTrack = Array.from({ length: activeGridSize * 2 + 1 }, (_, i) =>
     i % 2 === 0 ? dotTrack : 'minmax(0, 1fr)'
   ).join(' ');
-  const maxBoardPx = gridSize * boxPx + (gridSize + 1) * dotPx + 28;
+  const maxBoardPx = activeGridSize * boxPx + (activeGridSize + 1) * dotPx + 28;
+
+  const settlement = onlineState.settlement;
+  const onlineWon =
+    isOnline && onlineRoom?.winner_id && onlineRoom.winner_id === currentUserId;
+  const resultSubtitle = isOnline
+    ? settlement?.type === 'tie'
+      ? `TIE GAME \u2022 REFUNDED ${settlement.refund} COINS`
+      : onlineWon
+        ? `${onlineState.result?.reason || ''} \u2022 +${settlement?.payout || 0} COINS \u2022 +${settlement?.trophies || 0} TROPHIES`
+        : onlineState.result?.reason || ''
+    : isTie
+      ? 'TOP PLAYERS TIED FOR 1ST!'
+      : `${rankings[0]?.name} CLAIMS THE BOARD!`;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+      {isOnline && onlineRoom && (
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '9px',
+            color: '#22d3ee',
+            background: '#0b1021',
+            border: '2px solid #22d3ee',
+            padding: '6px 12px',
+          }}
+        >
+          ROOM {onlineRoom.code} {'\u2022'} {activeGridSize}x{activeGridSize}
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-        {players.map((p, idx) => (
+        {activePlayers.map((p, idx) => (
           <div
             key={idx}
             style={{
               padding: '8px 12px',
               background: '#0b1021',
               border: `3px solid ${p.color}`,
-              boxShadow: idx === turnIdx && phase === 'PLAYING' ? `0 0 12px ${p.color}` : 'none',
+              boxShadow: idx === activeTurnIdx && phase === 'PLAYING' ? `0 0 12px ${p.color}` : 'none',
               fontFamily: 'var(--font-pixel)',
               fontSize: 'clamp(8px, 2.3vw, 10px)',
               color: p.color,
             }}
           >
-            {p.name}: {p.score}
+            {isOnline ? `@${p.name}` : p.name}: {p.score}
           </div>
         ))}
       </div>
 
-      {phase === 'PLAYING' && (
-        <div style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(9px, 2.5vw, 11px)', color: currentPlayer.color, textAlign: 'center' }}>
-          {currentPlayer.isBot ? `\u{1F916} ${currentPlayer.name} THINKING...` : `${currentPlayer.name}'S TURN`}
+      {phase === 'PLAYING' && currentPlayer && (
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: 'clamp(9px, 2.5vw, 11px)',
+            color: currentPlayer.color,
+            textAlign: 'center',
+          }}
+        >
+          {onlineBusy
+            ? 'SYNCING MOVE...'
+            : currentPlayer.isBot
+              ? `\u{1F916} ${currentPlayer.name} THINKING...`
+              : isOnline
+                ? isMyOnlineTurn
+                  ? 'YOUR TURN — TAP A LINE'
+                  : `WAITING FOR @${currentPlayer.name}...`
+                : `${currentPlayer.name}'S TURN`}
+        </div>
+      )}
+
+      {onlineError && (
+        <div style={{ color: '#fecdd3', fontFamily: 'var(--font-pixel)', fontSize: '9px' }}>
+          {onlineError}
         </div>
       )}
 
@@ -218,13 +453,13 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
           maxWidth: `${maxBoardPx}px`,
           aspectRatio: '1 / 1',
           background: '#0b1021',
-          border: '4px solid #ec4899',
+          border: `4px solid ${isOnline ? '#22d3ee' : '#ec4899'}`,
           padding: 'clamp(10px, 3vw, 14px)',
           touchAction: 'manipulation',
         }}
       >
-        {Array.from({ length: gridSize * 2 + 1 }).map((_, rowIdx) =>
-          Array.from({ length: gridSize * 2 + 1 }).map((__, colIdx) => {
+        {Array.from({ length: activeGridSize * 2 + 1 }).map((_, rowIdx) =>
+          Array.from({ length: activeGridSize * 2 + 1 }).map((__, colIdx) => {
             const isDotRow = rowIdx % 2 === 0;
             const isDotCol = colIdx % 2 === 0;
             const r = Math.floor(rowIdx / 2);
@@ -247,8 +482,12 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
             }
 
             if (isDotRow && !isDotCol) {
-              const owner = board.hLines[r][c];
-              const canTap = owner === null && !currentPlayer.isBot && phase === 'PLAYING';
+              const owner = activeBoard.hLines[r][c];
+              const canTap =
+                owner === null &&
+                phase === 'PLAYING' &&
+                !onlineBusy &&
+                (isOnline ? isMyOnlineTurn : !currentPlayer?.isBot);
               return (
                 <button
                   key={`${rowIdx}-${colIdx}`}
@@ -273,7 +512,8 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
                     style={{
                       position: 'absolute',
                       inset: 0,
-                      background: owner !== null ? players[owner].color : '#1e2a54',
+                      background:
+                        owner !== null ? activePlayers[owner]?.color : '#1e2a54',
                       borderRadius: '2px',
                       pointerEvents: 'none',
                     }}
@@ -295,8 +535,12 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
             }
 
             if (!isDotRow && isDotCol) {
-              const owner = board.vLines[r][c];
-              const canTap = owner === null && !currentPlayer.isBot && phase === 'PLAYING';
+              const owner = activeBoard.vLines[r][c];
+              const canTap =
+                owner === null &&
+                phase === 'PLAYING' &&
+                !onlineBusy &&
+                (isOnline ? isMyOnlineTurn : !currentPlayer?.isBot);
               return (
                 <button
                   key={`${rowIdx}-${colIdx}`}
@@ -321,7 +565,8 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
                     style={{
                       position: 'absolute',
                       inset: 0,
-                      background: owner !== null ? players[owner].color : '#1e2a54',
+                      background:
+                        owner !== null ? activePlayers[owner]?.color : '#1e2a54',
                       borderRadius: '2px',
                       pointerEvents: 'none',
                     }}
@@ -342,24 +587,28 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
               );
             }
 
-            const boxOwner = board.boxes[r][c];
+            const boxOwner = activeBoard.boxes[r][c];
             return (
               <div
                 key={`${rowIdx}-${colIdx}`}
                 style={{
                   width: '100%',
                   height: '100%',
-                  background: boxOwner !== null ? `${players[boxOwner].color}44` : 'transparent',
+                  background:
+                    boxOwner !== null
+                      ? `${activePlayers[boxOwner]?.color}44`
+                      : 'transparent',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   overflow: 'hidden',
                   fontFamily: 'var(--font-pixel)',
                   fontSize: 'clamp(7px, 2.2vw, 11px)',
-                  color: boxOwner !== null ? players[boxOwner].color : 'transparent',
+                  color:
+                    boxOwner !== null ? activePlayers[boxOwner]?.color : 'transparent',
                 }}
               >
-                {boxOwner !== null ? players[boxOwner].name.slice(0, 2) : ''}
+                {boxOwner !== null ? activePlayers[boxOwner]?.name.slice(0, 2) : ''}
               </div>
             );
           })
@@ -367,19 +616,24 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        {!isOnline && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ touchAction: 'manipulation' }}
+            onClick={startGame}
+          >
+            PLAY AGAIN
+          </button>
+        )}
         <button
           type="button"
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
-          onClick={startGame}
-        >
-          PLAY AGAIN
-        </button>
-        <button
-          type="button"
-          className="pixel-tab"
-          style={{ touchAction: 'manipulation' }}
-          onClick={() => setPhase('SETUP')}
+          onClick={() => {
+            setOnlineRoom(null);
+            setPhase('SETUP');
+          }}
         >
           CHANGE SETUP
         </button>
@@ -389,16 +643,22 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
         <ResultModal
           type="multi"
           title={isTie ? 'IT IS A TIE!' : 'MATCH COMPLETE!'}
-          subtitle={
-            isTie
-              ? 'TOP PLAYERS TIED FOR 1ST!'
-              : `${rankings[0]?.name} CLAIMS THE BOARD!`
-          }
+          subtitle={resultSubtitle}
           rankings={rankings}
           accentColor="#ec4899"
-          onPlayAgain={startGame}
+          onPlayAgain={
+            isOnline
+              ? () => {
+                  setOnlineRoom(null);
+                  setPhase('ONLINE_LOBBY');
+                }
+              : startGame
+          }
           secondaryLabel="CHANGE SETUP"
-          onSecondary={() => setPhase('SETUP')}
+          onSecondary={() => {
+            setOnlineRoom(null);
+            setPhase('SETUP');
+          }}
         />
       )}
     </div>

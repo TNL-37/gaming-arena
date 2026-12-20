@@ -1,0 +1,385 @@
+﻿import { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../supabaseClient';
+
+export default function OnlineLobby({
+  gameId,
+  gameTitle,
+  entryCost,
+  accentColor = '#10b981',
+  currentUserId,
+  activeRoom,
+  onRoomChange,
+  onCallServer,
+  onBack,
+}) {
+  const [publicRooms, setPublicRooms] = useState([]);
+  const [joinCode, setJoinCode] = useState('');
+  const [isPublic, setIsPublic] = useState(true);
+  const [loadingList, setLoadingList] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const fetchOpenRooms = useCallback(async () => {
+    if (!supabase) return;
+    setLoadingList(true);
+    const { data, error: qErr } = await supabase
+      .from('game_rooms')
+      .select('code, host_id, entry_cost, players, status, updated_at, is_public')
+      .eq('game_id', gameId)
+      .eq('status', 'waiting')
+      .eq('is_public', true)
+      .order('updated_at', { ascending: false })
+      .limit(15);
+
+    if (!qErr) {
+      setPublicRooms(data || []);
+    }
+    setLoadingList(false);
+  }, [gameId]);
+
+  useEffect(() => {
+    fetchOpenRooms();
+    if (!supabase) return undefined;
+
+    const channel = supabase
+      .channel(`lobby-${gameId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'game_rooms',
+          filter: `game_id=eq.${gameId}`,
+        },
+        () => {
+          fetchOpenRooms();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [gameId, fetchOpenRooms]);
+
+  const handleCreate = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const res = await onCallServer({ action: 'create', isPublic });
+    setBusy(false);
+    if (!res?.ok) {
+      setError(
+        res?.error === 'insufficient_coins'
+          ? `Need ${entryCost} coins to host a room.`
+          : 'Could not create room. Please try again.'
+      );
+      return;
+    }
+    onRoomChange(res.room);
+  };
+
+  const handleJoin = async (codeToJoin) => {
+    const clean = String(codeToJoin || '').trim().toUpperCase();
+    if (busy || clean.length < 4) {
+      setError('Enter a valid 6-character room code.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const res = await onCallServer({ action: 'join', code: clean });
+    setBusy(false);
+    if (!res?.ok) {
+      const msgMap = {
+        room_not_found: 'Room not found. Check the code and try again.',
+        room_unavailable: 'That room is no longer waiting for a player.',
+        room_full: 'That room is already full.',
+        cannot_join_own_room: 'You cannot join your own room.',
+        insufficient_coins: `You need ${entryCost} coins to join.`,
+        host_insufficient_coins: 'The host no longer has enough coins.',
+      };
+      setError(msgMap[res?.error] || 'Could not join room.');
+      return;
+    }
+    onRoomChange(res.room);
+  };
+
+  const handleCancel = async () => {
+    if (busy || !activeRoom) return;
+    setBusy(true);
+    setError('');
+    const res = await onCallServer({ action: 'cancel', code: activeRoom.code });
+    setBusy(false);
+    if (!res?.ok) {
+      setError('Could not cancel room. Please try again.');
+      return;
+    }
+    onRoomChange(null);
+    fetchOpenRooms();
+  };
+
+  if (activeRoom && activeRoom.status === 'waiting') {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '16px',
+          width: '100%',
+          maxWidth: '460px',
+          background: '#0b1021',
+          border: `4px solid ${accentColor}`,
+          padding: '22px 18px',
+          textAlign: 'center',
+        }}
+      >
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: 'clamp(11px, 2.8vw, 13px)',
+            color: accentColor,
+          }}
+        >
+          WAITING FOR OPPONENT...
+        </div>
+        <p style={{ color: '#cbd5e1', fontSize: '19px', lineHeight: 1.35 }}>
+          Share this room code with a friend (coins are charged only when they join):
+        </p>
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: 'clamp(22px, 6vw, 30px)',
+            letterSpacing: '6px',
+            color: '#facc15',
+            background: '#131b36',
+            border: '3px dashed #facc15',
+            padding: '14px 20px',
+            width: '100%',
+            userSelect: 'all',
+          }}
+        >
+          {activeRoom.code}
+        </div>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="pixel-tab"
+            onClick={() => navigator.clipboard?.writeText(activeRoom.code)}
+          >
+            COPY CODE
+          </button>
+          <button
+            type="button"
+            className="pixel-tab"
+            disabled={busy}
+            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+            onClick={handleCancel}
+          >
+            {busy ? 'CANCELLING...' : 'CANCEL ROOM'}
+          </button>
+        </div>
+        {error && (
+          <div style={{ color: '#fecdd3', fontSize: '17px' }}>{error}</div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '16px',
+        width: '100%',
+        maxWidth: '500px',
+      }}
+    >
+      <h2
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(11px, 2.8vw, 13px)',
+          color: accentColor,
+          textAlign: 'center',
+          lineHeight: 1.4,
+        }}
+      >
+        {'\u{1F310}'} {gameTitle} ONLINE LOBBY
+      </h2>
+
+      <div
+        style={{
+          width: '100%',
+          background: '#0b1021',
+          border: `3px solid ${accentColor}`,
+          padding: '14px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#facc15' }}>
+            HOST ROOM ({'\u{1FA99}'} {entryCost} ON START)
+          </span>
+          <button
+            type="button"
+            className={`pixel-tab pixel-tab-sm ${isPublic ? 'active' : ''}`}
+            onClick={() => setIsPublic((v) => !v)}
+          >
+            {isPublic ? 'PUBLIC' : 'PRIVATE'}
+          </button>
+        </div>
+        <button
+          type="button"
+          className="pixel-btn"
+          disabled={busy}
+          style={{ '--card-color': accentColor }}
+          onClick={handleCreate}
+        >
+          {busy ? 'CREATING...' : 'CREATE ONLINE ROOM'}
+        </button>
+      </div>
+
+      <div
+        style={{
+          width: '100%',
+          background: '#0b1021',
+          border: '3px solid #334a8a',
+          padding: '14px',
+          display: 'flex',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <input
+          type="text"
+          value={joinCode}
+          onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+          placeholder="ROOM CODE"
+          maxLength={6}
+          style={{
+            flex: 1,
+            minWidth: '140px',
+            padding: '10px 12px',
+            background: '#131b36',
+            border: '2px solid #334a8a',
+            color: '#facc15',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '12px',
+            letterSpacing: '2px',
+            textTransform: 'uppercase',
+          }}
+        />
+        <button
+          type="button"
+          className="pixel-tab"
+          disabled={busy}
+          style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+          onClick={() => handleJoin(joinCode)}
+        >
+          JOIN
+        </button>
+      </div>
+
+      <div
+        style={{
+          width: '100%',
+          background: '#0b1021',
+          border: '3px solid #263566',
+          padding: '14px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#22d3ee' }}>
+            OPEN PUBLIC ROOMS ({publicRooms.length})
+          </span>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={fetchOpenRooms}
+          >
+            REFRESH
+          </button>
+        </div>
+
+        {loadingList ? (
+          <div style={{ color: '#94a3b8', fontSize: '18px', textAlign: 'center', padding: '10px 0' }}>
+            Checking open rooms...
+          </div>
+        ) : publicRooms.length === 0 ? (
+          <div style={{ color: '#94a3b8', fontSize: '18px', textAlign: 'center', padding: '10px 0' }}>
+            No open rooms yet. Create one above!
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {publicRooms.map((room) => {
+              const hostName = room.players?.[0]?.username || 'player';
+              const isMine = room.host_id === currentUserId;
+              return (
+                <div
+                  key={room.code}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                    background: '#131b36',
+                    border: '2px solid #263566',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#f8fafc' }}>
+                      @{hostName}
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '4px' }}>
+                      CODE: {room.code} {'\u2022'} {'\u{1FA99}'} {room.entry_cost}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="pixel-tab pixel-tab-sm"
+                    disabled={busy || isMine}
+                    style={{ borderColor: accentColor, color: accentColor }}
+                    onClick={() => handleJoin(room.code)}
+                  >
+                    {isMine ? 'YOUR ROOM' : 'JOIN'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          style={{
+            width: '100%',
+            background: '#7f1d1d',
+            border: '2px solid #f43f5e',
+            color: '#fecdd3',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '9px',
+            lineHeight: 1.5,
+            padding: '10px',
+            textAlign: 'center',
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      <button type="button" className="pixel-tab" onClick={onBack}>
+        {'\u2190'} BACK TO CHESS MODES
+      </button>
+    </div>
+  );
+}

@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+﻿import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Chess } from 'chess.js';
+import { supabase, isSupabaseConfigured } from '../../supabaseClient';
+import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
 import {
   DIFFICULTY_LEVELS,
@@ -24,12 +26,13 @@ const PIECE_UNICODE = {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
-  const [phase, setPhase] = useState('SETUP');
-  const [mode, setMode] = useState('bot'); // 'bot' | 'pvp'
+export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200 }) {
+  const [phase, setPhase] = useState('SETUP'); // SETUP | ONLINE_LOBBY | PLAYING | OVER
+  const [mode, setMode] = useState('bot'); // 'bot' | 'pvp' | 'online'
   const [difficulty, setDifficulty] = useState('medium');
   const [playerColor, setPlayerColor] = useState('w');
 
+  // Local / bot state
   const [fen, setFen] = useState(() => new Chess().fen());
   const [selectedSq, setSelectedSq] = useState(null);
   const [lastMove, setLastMove] = useState(null);
@@ -37,16 +40,109 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   const [botThinking, setBotThinking] = useState(false);
   const [result, setResult] = useState(null);
 
-  const chess = useMemo(() => new Chess(fen), [fen]);
+  // Online multiplayer state
+  const [currentUserId, setCurrentUserId] = useState(null);
+  const [onlineRoom, setOnlineRoom] = useState(null);
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState('');
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    supabase.auth.getUser().then(({ data }) => {
+      setCurrentUserId(data?.user?.id ?? null);
+    });
+  }, []);
+
+  const callChessServer = useCallback(async (payload) => {
+    if (!supabase) return { ok: false, error: 'offline' };
+    const { data, error } = await supabase.functions.invoke('chess-server', {
+      body: payload,
+    });
+    if (error) return { ok: false, error: error.message || 'server_error' };
+    return data || { ok: false, error: 'empty_response' };
+  }, []);
+
+  // Subscribe to active online room updates
+  useEffect(() => {
+    const roomCode = onlineRoom?.code;
+    if (!supabase || !roomCode) return undefined;
+
+    const channel = supabase
+      .channel(`chess-room-${roomCode}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'game_rooms',
+          filter: `code=eq.${roomCode}`,
+        },
+        (payload) => {
+          const updated = payload.new;
+          if (!updated) return;
+          setOnlineRoom(updated);
+          if (updated.status === 'playing') {
+            setPhase('PLAYING');
+          } else if (updated.status === 'finished') {
+            setPhase('OVER');
+          } else if (updated.status === 'cancelled') {
+            setOnlineRoom(null);
+            setPhase('ONLINE_LOBBY');
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [onlineRoom?.code]);
+
+  // Turn countdown tick for online games
+  useEffect(() => {
+    if (mode !== 'online' || phase !== 'PLAYING') return undefined;
+    const id = setInterval(() => setClockTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [mode, phase]);
+
+  const isOnline = mode === 'online';
+  const onlinePlayers = Array.isArray(onlineRoom?.players) ? onlineRoom.players : [];
+  const myOnlineSeat = onlinePlayers.find((p) => p.id === currentUserId) || null;
+  const oppOnlineSeat = onlinePlayers.find((p) => p.id !== currentUserId) || null;
+  const onlineState = onlineRoom?.state || {};
+
+  const activeFen = isOnline ? (onlineState.fen || new Chess().fen()) : fen;
+  const activeHistory = isOnline
+    ? (Array.isArray(onlineState.history) ? onlineState.history : [])
+    : history;
+  const activeLastMove = isOnline ? onlineState.lastMove : lastMove;
+  const activeResult = isOnline ? onlineState.result : result;
+
+  const chess = useMemo(() => new Chess(activeFen), [activeFen]);
   const turn = chess.turn();
   const isBotTurn = mode === 'bot' && turn !== playerColor;
+  const isMyOnlineTurn = isOnline && myOnlineSeat?.color === turn;
+
+  const turnElapsedSec =
+    isOnline && onlineState.turnStartedAt
+      ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000))
+      : 0;
+  const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
 
   const legalTargets = useMemo(() => {
-    if (!selectedSq || phase !== 'PLAYING' || isBotTurn) return [];
+    if (!selectedSq || phase !== 'PLAYING') return [];
+    if (mode === 'bot' && isBotTurn) return [];
+    if (isOnline && (!isMyOnlineTurn || onlineBusy)) return [];
     return chess.moves({ square: selectedSq, verbose: true }).map((m) => m.to);
-  }, [chess, selectedSq, phase, isBotTurn]);
+  }, [chess, selectedSq, phase, mode, isBotTurn, isOnline, isMyOnlineTurn, onlineBusy]);
 
   const startGame = () => {
+    if (mode === 'online') {
+      setOnlineError('');
+      setPhase('ONLINE_LOBBY');
+      return;
+    }
     const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
     if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
     const fresh = new Chess();
@@ -76,7 +172,29 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   );
 
   const executeMove = useCallback(
-    (from, to) => {
+    async (from, to) => {
+      if (isOnline) {
+        if (!onlineRoom?.code || onlineBusy) return false;
+        setOnlineBusy(true);
+        setOnlineError('');
+        setSelectedSq(null);
+        const res = await callChessServer({
+          action: 'move',
+          code: onlineRoom.code,
+          from,
+          to,
+          promotion: 'q',
+        });
+        setOnlineBusy(false);
+        if (!res?.ok) {
+          setOnlineError(res?.error === 'not_your_turn' ? 'Wait for your turn.' : 'Move rejected by server.');
+          return false;
+        }
+        setOnlineRoom(res.room);
+        if (res.room.status === 'finished') setPhase('OVER');
+        return true;
+      }
+
       const next = new Chess(fen);
       const move = next.move({ from, to, promotion: 'q' });
       if (!move) return false;
@@ -88,11 +206,11 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
       finishIfOver(next);
       return true;
     },
-    [fen, finishIfOver]
+    [isOnline, onlineRoom?.code, onlineBusy, callChessServer, fen, finishIfOver]
   );
 
   useEffect(() => {
-    if (phase !== 'PLAYING' || !isBotTurn) return;
+    if (phase !== 'PLAYING' || mode !== 'bot' || !isBotTurn) return;
     setBotThinking(true);
     const timer = setTimeout(() => {
       const best = chooseBestChessMove(fen, difficulty);
@@ -103,10 +221,12 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
     }, 320);
 
     return () => clearTimeout(timer);
-  }, [phase, isBotTurn, fen, difficulty, executeMove]);
+  }, [phase, mode, isBotTurn, fen, difficulty, executeMove]);
 
   const handleSquareClick = (sq) => {
-    if (phase !== 'PLAYING' || isBotTurn || botThinking) return;
+    if (phase !== 'PLAYING' || botThinking || onlineBusy) return;
+    if (mode === 'bot' && isBotTurn) return;
+    if (isOnline && !isMyOnlineTurn) return;
 
     if (selectedSq && legalTargets.includes(sq)) {
       executeMove(selectedSq, sq);
@@ -122,7 +242,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   };
 
   const handleUndo = () => {
-    if (phase !== 'PLAYING' || botThinking || history.length === 0) return;
+    if (isOnline || phase !== 'PLAYING' || botThinking || history.length === 0) return;
     const replay = new Chess();
     const stepsBack = mode === 'bot' && history.length >= 2 ? 2 : 1;
     const nextHistory = history.slice(0, history.length - stepsBack);
@@ -133,8 +253,22 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
     setLastMove(null);
   };
 
-  const handleResign = () => {
+  const handleResign = async () => {
     if (phase !== 'PLAYING') return;
+    if (isOnline) {
+      if (!onlineRoom?.code || onlineBusy) return;
+      setOnlineBusy(true);
+      const res = await callChessServer({ action: 'resign', code: onlineRoom.code });
+      setOnlineBusy(false);
+      if (res?.ok) {
+        setOnlineRoom(res.room);
+        setPhase('OVER');
+      } else {
+        setOnlineError('Could not resign. Please retry.');
+      }
+      return;
+    }
+
     const winner = turn === 'w' ? 'b' : 'w';
     setResult({
       isOver: true,
@@ -146,6 +280,42 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
       onMatchEnd?.(false);
     }
   };
+
+  const handleClaimTimeout = async () => {
+    if (!isOnline || !onlineRoom?.code || onlineBusy) return;
+    setOnlineBusy(true);
+    const res = await callChessServer({ action: 'claim_timeout', code: onlineRoom.code });
+    setOnlineBusy(false);
+    if (res?.ok) {
+      setOnlineRoom(res.room);
+      setPhase('OVER');
+    } else {
+      setOnlineError('Opponent still has time left.');
+    }
+  };
+
+  if (phase === 'ONLINE_LOBBY') {
+    return (
+      <OnlineLobby
+        gameId="chess"
+        gameTitle="CHESS"
+        entryCost={entryCost}
+        accentColor="#10b981"
+        currentUserId={currentUserId}
+        activeRoom={onlineRoom}
+        onRoomChange={(room) => {
+          setOnlineRoom(room);
+          setSelectedSq(null);
+          if (room?.status === 'playing') setPhase('PLAYING');
+        }}
+        onCallServer={callChessServer}
+        onBack={() => {
+          setOnlineRoom(null);
+          setPhase('SETUP');
+        }}
+      />
+    );
+  }
 
   if (phase === 'SETUP') {
     return (
@@ -169,8 +339,18 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
             style={{ touchAction: 'manipulation' }}
             onClick={() => setMode('pvp')}
           >
-            {'\u{1F465}'} 2P PASS &amp; PLAY
+            {'\u{1F465}'} 2P LOCAL
           </button>
+          {isSupabaseConfigured && (
+            <button
+              type="button"
+              className={`pixel-tab ${mode === 'online' ? 'active' : ''}`}
+              style={{ touchAction: 'manipulation', borderColor: '#22d3ee', color: mode === 'online' ? '#facc15' : '#22d3ee' }}
+              onClick={() => setMode('online')}
+            >
+              {'\u{1F310}'} ONLINE PVP
+            </button>
+          )}
         </div>
 
         {mode === 'bot' && (
@@ -213,50 +393,114 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
         <button
           type="button"
           className="pixel-btn"
-          style={{ '--card-color': '#10b981', touchAction: 'manipulation' }}
+          style={{ '--card-color': mode === 'online' ? '#22d3ee' : '#10b981', touchAction: 'manipulation' }}
           onClick={startGame}
         >
-          START CHESS MATCH
+          {mode === 'online' ? 'OPEN ONLINE LOBBY' : 'START CHESS MATCH'}
         </button>
       </div>
     );
   }
 
-  const flipped = mode === 'bot' && playerColor === 'b';
+  const flipped = isOnline
+    ? myOnlineSeat?.color === 'b'
+    : mode === 'bot' && playerColor === 'b';
   const rows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const cols = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const board = chess.board();
   const inCheck = chess.inCheck();
 
+  const onlineWon =
+    isOnline && onlineRoom?.winner_id && onlineRoom.winner_id === currentUserId;
   const modalType =
-    !result || result.winner === 'draw'
+    !activeResult || activeResult.winner === 'draw'
       ? 'draw'
-      : mode === 'bot'
-        ? result.winner === playerColor
+      : isOnline
+        ? onlineWon
           ? 'win'
           : 'lose'
-        : 'win';
+        : mode === 'bot'
+          ? activeResult.winner === playerColor
+            ? 'win'
+            : 'lose'
+          : 'win';
 
   const modalTitle =
-    !result || result.winner === 'draw'
+    !activeResult || activeResult.winner === 'draw'
       ? 'DRAW GAME!'
-      : result.reason.includes('RESIGNED')
-        ? 'GAME OVER'
-        : mode === 'bot'
-          ? result.winner === playerColor
+      : activeResult.reason.includes('RESIGNED') || activeResult.reason.includes('TIMED OUT')
+        ? isOnline
+          ? onlineWon
+            ? 'YOU WIN!'
+            : 'GAME OVER'
+          : 'GAME OVER'
+        : isOnline
+          ? onlineWon
             ? 'CHECKMATE! YOU WIN!'
             : 'CHECKMATE! YOU LOSE'
-          : 'CHECKMATE!';
+          : mode === 'bot'
+            ? activeResult.winner === playerColor
+              ? 'CHECKMATE! YOU WIN!'
+              : 'CHECKMATE! YOU LOSE'
+            : 'CHECKMATE!';
+
+  const settlement = onlineState.settlement;
+  const onlineSubtitle =
+    isOnline && settlement
+      ? settlement.type === 'draw'
+        ? `${activeResult?.reason || 'DRAW'} \u2022 REFUNDED ${settlement.refund} COINS`
+        : onlineWon
+          ? `${activeResult?.reason || ''} \u2022 +${settlement.payout} COINS \u2022 +${settlement.trophies} TROPHIES`
+          : activeResult?.reason || ''
+      : activeResult?.reason || '';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
+      {isOnline && onlineRoom && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '8px',
+            width: '100%',
+            maxWidth: '460px',
+            background: '#0b1021',
+            border: '2px solid #22d3ee',
+            padding: '8px 12px',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '9px',
+          }}
+        >
+          <span style={{ color: '#22d3ee' }}>
+            ROOM {onlineRoom.code}
+          </span>
+          <span style={{ color: '#f8fafc' }}>
+            YOU: {myOnlineSeat?.color === 'w' ? '\u2654 WHITE' : '\u265A BLACK'} vs @{oppOnlineSeat?.username || 'opponent'}
+          </span>
+        </div>
+      )}
+
       <div style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(9px, 2.5vw, 11px)', color: inCheck ? '#f43f5e' : '#10b981', textAlign: 'center', lineHeight: 1.4 }}>
-        {botThinking
-          ? '\u{1F916} BOT IS THINKING...'
-          : inCheck
-            ? `\u26A0\uFE0F CHECK! ${turn === 'w' ? 'WHITE' : 'BLACK'} TO MOVE`
-            : `${turn === 'w' ? '\u2654 WHITE' : '\u265A BLACK'}'S TURN`}
+        {onlineBusy
+          ? 'SYNCING MOVE...'
+          : botThinking
+            ? '\u{1F916} BOT IS THINKING...'
+            : inCheck
+              ? `\u26A0\uFE0F CHECK! ${turn === 'w' ? 'WHITE' : 'BLACK'} TO MOVE`
+              : isOnline
+                ? isMyOnlineTurn
+                  ? `YOUR TURN (${turn === 'w' ? '\u2654' : '\u265A'})`
+                  : `@${oppOnlineSeat?.username || 'OPPONENT'}'S TURN (${secondsUntilTimeout}s)`
+                : `${turn === 'w' ? '\u2654 WHITE' : '\u265A BLACK'}'S TURN`}
       </div>
+
+      {onlineError && (
+        <div style={{ color: '#fecdd3', fontFamily: 'var(--font-pixel)', fontSize: '9px', textAlign: 'center' }}>
+          {onlineError}
+        </div>
+      )}
 
       <div
         style={{
@@ -266,7 +510,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
           width: '100%',
           maxWidth: '460px',
           aspectRatio: '1 / 1',
-          border: '4px solid #10b981',
+          border: `4px solid ${isOnline ? '#22d3ee' : '#10b981'}`,
           boxShadow: '0 8px 0 rgba(0,0,0,0.55)',
           touchAction: 'manipulation',
         }}
@@ -278,7 +522,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
             const isLight = (r + c) % 2 === 0;
             const isSelected = selectedSq === sq;
             const isLegal = legalTargets.includes(sq);
-            const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq);
+            const isLast = activeLastMove && (activeLastMove.from === sq || activeLastMove.to === sq);
             const isKingInCheck =
               inCheck && piece && piece.type === 'k' && piece.color === turn;
 
@@ -304,7 +548,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  cursor: phase === 'PLAYING' && !isBotTurn ? 'pointer' : 'default',
+                  cursor: phase === 'PLAYING' && (!isBotTurn && (!isOnline || isMyOnlineTurn)) ? 'pointer' : 'default',
                   padding: 0,
                   userSelect: 'none',
                   WebkitUserSelect: 'none',
@@ -360,21 +604,34 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-        <button
-          type="button"
-          className="pixel-tab"
-          style={{ touchAction: 'manipulation' }}
-          onClick={handleUndo}
-          disabled={history.length === 0 || botThinking}
-        >
-          {'\u21A9'} UNDO
-        </button>
+        {!isOnline && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ touchAction: 'manipulation' }}
+            onClick={handleUndo}
+            disabled={history.length === 0 || botThinking}
+          >
+            {'\u21A9'} UNDO
+          </button>
+        )}
+        {isOnline && !isMyOnlineTurn && secondsUntilTimeout === 0 && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+            onClick={handleClaimTimeout}
+            disabled={onlineBusy}
+          >
+            CLAIM WIN (TIMEOUT)
+          </button>
+        )}
         <button
           type="button"
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
           onClick={handleResign}
-          disabled={phase !== 'PLAYING'}
+          disabled={phase !== 'PLAYING' || onlineBusy}
         >
           {'\u{1F3F3}\uFE0F'} RESIGN
         </button>
@@ -382,13 +639,16 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
           type="button"
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
-          onClick={() => setPhase('SETUP')}
+          onClick={() => {
+            setOnlineRoom(null);
+            setPhase('SETUP');
+          }}
         >
           CHANGE MODE
         </button>
       </div>
 
-      {history.length > 0 && (
+      {activeHistory.length > 0 && (
         <div
           style={{
             maxWidth: '460px',
@@ -402,7 +662,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
             overflowY: 'auto',
           }}
         >
-          {history.map((m, i) => (
+          {activeHistory.map((m, i) => (
             <span key={i} style={{ marginRight: '8px' }}>
               {i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ` : ''}
               {m}
@@ -411,15 +671,15 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
         </div>
       )}
 
-      {phase === 'OVER' && result && (
+      {phase === 'OVER' && activeResult && (
         <ResultModal
           type={modalType}
           title={modalTitle}
-          subtitle={result.reason}
+          subtitle={onlineSubtitle}
           accentColor="#10b981"
-          onPlayAgain={startGame}
+          onPlayAgain={isOnline ? () => { setOnlineRoom(null); setPhase('ONLINE_LOBBY'); } : startGame}
           secondaryLabel="CHANGE MODE"
-          onSecondary={() => setPhase('SETUP')}
+          onSecondary={() => { setOnlineRoom(null); setPhase('SETUP'); }}
         />
       )}
     </div>
