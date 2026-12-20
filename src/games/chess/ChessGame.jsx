@@ -116,12 +116,12 @@ export default function ChessGame({
   }, []);
 
   useEffect(() => {
-    if (didAutoRejoinRef.current) return;
+    if (didAutoRejoinRef.current || phase !== 'SETUP') return;
     if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
       didAutoRejoinRef.current = true;
       applyOnlineRoom(initialRoom);
     }
-  }, [initialRoom, applyOnlineRoom]);
+  }, [initialRoom, phase, applyOnlineRoom]);
 
   const callChessServer = useCallback(async (payload) => {
     if (!supabase) return { ok: false, error: 'offline' };
@@ -688,7 +688,7 @@ export default function ChessGame({
             {'\u21A9'} UNDO
           </button>
         )}
-        {isOnline && !isMyOnlineTurn && secondsUntilTimeout === 0 && (
+        {isOnline && phase === 'PLAYING' && !isMyOnlineTurn && secondsUntilTimeout === 0 && (
           <button
             type="button"
             className="pixel-tab"

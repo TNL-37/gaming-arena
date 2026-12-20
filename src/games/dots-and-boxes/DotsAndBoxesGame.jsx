@@ -101,12 +101,12 @@ export default function DotsAndBoxesGame({
   }, []);
 
   useEffect(() => {
-    if (didAutoRejoinRef.current) return;
+    if (didAutoRejoinRef.current || phase !== 'SETUP') return;
     if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
       didAutoRejoinRef.current = true;
       applyOnlineRoom(initialRoom);
     }
-  }, [initialRoom, applyOnlineRoom]);
+  }, [initialRoom, phase, applyOnlineRoom]);
 
   const callDotsServer = useCallback(
     async (payload) => {

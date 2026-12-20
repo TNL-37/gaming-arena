@@ -4,6 +4,7 @@ GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL ON TABLE public.profiles, public.leaderboard_scores, public.game_rooms, public.game_tickets TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
+-- 1. Chess: rejoin allowed without re-charging; refills synced
 CREATE OR REPLACE FUNCTION public.online_join_chess_room(
   p_code text,
   p_user_id uuid
@@ -151,6 +152,7 @@ BEGIN
 END;
 $$;
 
+-- 2. Dots & Boxes: rejoin allowed + sync refills and reset last_refill_at on charge
 CREATE OR REPLACE FUNCTION public.online_join_dots_room(
   p_code text,
   p_user_id uuid
@@ -162,12 +164,22 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_now timestamptz := now();
+  v_max_coins constant integer := 1000;
+  v_hard_max constant integer := 50000;
+  v_refill_amount constant integer := 50;
+  v_refill_secs constant bigint := 600;
   v_code text := upper(btrim(COALESCE(p_code, '')));
   v_room public.game_rooms%ROWTYPE;
   v_first_id uuid;
   v_second_id uuid;
   v_host public.profiles%ROWTYPE;
   v_joiner public.profiles%ROWTYPE;
+  v_host_coins integer;
+  v_host_refill timestamptz;
+  v_join_coins integer;
+  v_join_refill timestamptz;
+  v_elapsed_secs bigint;
+  v_ticks bigint;
   v_players jsonb;
 BEGIN
   SELECT * INTO v_room FROM public.game_rooms WHERE code = v_code FOR UPDATE;
@@ -199,15 +211,60 @@ BEGIN
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'error', 'profile_not_found');
   END IF;
-  IF v_host.coins < v_room.entry_cost THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'host_insufficient_coins');
-  END IF;
-  IF v_joiner.coins < v_room.entry_cost THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'insufficient_coins', 'entry_cost', v_room.entry_cost, 'coins', v_joiner.coins);
+
+  v_host_coins := LEAST(v_hard_max, GREATEST(0, v_host.coins));
+  v_host_refill := COALESCE(v_host.last_refill_at, v_now);
+  IF v_host_coins < v_max_coins THEN
+    v_elapsed_secs := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (v_now - v_host_refill)))::bigint);
+    v_ticks := LEAST(v_elapsed_secs / v_refill_secs, 1000);
+    IF v_ticks > 0 THEN
+      v_host_coins := LEAST(v_max_coins, v_host_coins + (v_ticks * v_refill_amount)::integer);
+      v_host_refill := CASE
+        WHEN v_host_coins >= v_max_coins THEN v_now
+        ELSE v_host_refill + make_interval(secs => (v_ticks * v_refill_secs)::double precision)
+      END;
+    END IF;
+  ELSE
+    v_host_refill := v_now;
   END IF;
 
-  UPDATE public.profiles SET coins = v_host.coins - v_room.entry_cost WHERE id = v_host.id;
-  UPDATE public.profiles SET coins = v_joiner.coins - v_room.entry_cost WHERE id = v_joiner.id;
+  v_join_coins := LEAST(v_hard_max, GREATEST(0, v_joiner.coins));
+  v_join_refill := COALESCE(v_joiner.last_refill_at, v_now);
+  IF v_join_coins < v_max_coins THEN
+    v_elapsed_secs := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (v_now - v_join_refill)))::bigint);
+    v_ticks := LEAST(v_elapsed_secs / v_refill_secs, 1000);
+    IF v_ticks > 0 THEN
+      v_join_coins := LEAST(v_max_coins, v_join_coins + (v_ticks * v_refill_amount)::integer);
+      v_join_refill := CASE
+        WHEN v_join_coins >= v_max_coins THEN v_now
+        ELSE v_join_refill + make_interval(secs => (v_ticks * v_refill_secs)::double precision)
+      END;
+    END IF;
+  ELSE
+    v_join_refill := v_now;
+  END IF;
+
+  IF v_host_coins < v_room.entry_cost THEN
+    UPDATE public.profiles SET coins = v_host_coins, last_refill_at = v_host_refill WHERE id = v_host.id;
+    UPDATE public.profiles SET coins = v_join_coins, last_refill_at = v_join_refill WHERE id = v_joiner.id;
+    RETURN jsonb_build_object('ok', false, 'error', 'host_insufficient_coins');
+  END IF;
+
+  IF v_join_coins < v_room.entry_cost THEN
+    UPDATE public.profiles SET coins = v_host_coins, last_refill_at = v_host_refill WHERE id = v_host.id;
+    UPDATE public.profiles SET coins = v_join_coins, last_refill_at = v_join_refill WHERE id = v_joiner.id;
+    RETURN jsonb_build_object('ok', false, 'error', 'insufficient_coins', 'entry_cost', v_room.entry_cost, 'coins', v_join_coins);
+  END IF;
+
+  UPDATE public.profiles
+    SET coins = v_host_coins - v_room.entry_cost,
+        last_refill_at = CASE WHEN v_host_coins >= v_max_coins OR (v_host_coins - v_room.entry_cost) >= v_max_coins THEN v_now ELSE v_host_refill END
+    WHERE id = v_host.id;
+
+  UPDATE public.profiles
+    SET coins = v_join_coins - v_room.entry_cost,
+        last_refill_at = CASE WHEN v_join_coins >= v_max_coins OR (v_join_coins - v_room.entry_cost) >= v_max_coins THEN v_now ELSE v_join_refill END
+    WHERE id = v_joiner.id;
 
   v_players := jsonb_build_array(
     jsonb_build_object('id', v_host.id::text, 'username', v_host.username, 'color', '#ec4899', 'score', 0),
@@ -226,6 +283,7 @@ BEGIN
 END;
 $$;
 
+-- 3. Ludo: rejoin allowed + sorted row locks + sync refills and reset last_refill_at on charge
 CREATE OR REPLACE FUNCTION public.online_join_ludo_room(
   p_code text,
   p_user_id uuid
@@ -237,6 +295,10 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_now timestamptz := now();
+  v_max_coins constant integer := 1000;
+  v_hard_max constant integer := 50000;
+  v_refill_amount constant integer := 50;
+  v_refill_secs constant bigint := 600;
   v_code text := upper(btrim(COALESCE(p_code, '')));
   v_room public.game_rooms%ROWTYPE;
   v_max_players integer;
@@ -245,8 +307,15 @@ DECLARE
   v_slot_color text;
   v_joiner public.profiles%ROWTYPE;
   v_players jsonb;
-  v_pids uuid[];
+  v_all_ids uuid[];
   v_p public.profiles%ROWTYPE;
+  v_coins integer;
+  v_refill timestamptz;
+  v_elapsed_secs bigint;
+  v_ticks bigint;
+  v_joiner_short boolean := false;
+  v_other_short boolean := false;
+  v_join_coins integer := 0;
   v_status text;
 BEGIN
   SELECT * INTO v_room FROM public.game_rooms WHERE code = v_code FOR UPDATE;
@@ -272,12 +341,98 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'room_full');
   END IF;
 
-  SELECT * INTO v_joiner FROM public.profiles WHERE id = p_user_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'profile_not_found');
-  END IF;
-  IF v_joiner.coins < v_room.entry_cost THEN
-    RETURN jsonb_build_object('ok', false, 'error', 'insufficient_coins', 'entry_cost', v_room.entry_cost, 'coins', v_joiner.coins);
+  v_status := CASE WHEN v_seat_count + 1 >= v_max_players THEN 'playing' ELSE 'waiting' END;
+
+  IF v_status = 'playing' THEN
+    SELECT array_agg(DISTINCT id ORDER BY id)
+      INTO v_all_ids
+      FROM (
+        SELECT (elem->>'id')::uuid AS id FROM jsonb_array_elements(v_room.players) elem
+        UNION ALL
+        SELECT p_user_id
+      ) s;
+
+    PERFORM id FROM public.profiles WHERE id = ANY(v_all_ids) ORDER BY id FOR UPDATE;
+
+    SELECT * INTO v_joiner FROM public.profiles WHERE id = p_user_id;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'profile_not_found');
+    END IF;
+
+    FOR v_p IN SELECT * FROM public.profiles WHERE id = ANY(v_all_ids) ORDER BY id LOOP
+      v_coins := LEAST(v_hard_max, GREATEST(0, v_p.coins));
+      v_refill := COALESCE(v_p.last_refill_at, v_now);
+      IF v_coins < v_max_coins THEN
+        v_elapsed_secs := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (v_now - v_refill)))::bigint);
+        v_ticks := LEAST(v_elapsed_secs / v_refill_secs, 1000);
+        IF v_ticks > 0 THEN
+          v_coins := LEAST(v_max_coins, v_coins + (v_ticks * v_refill_amount)::integer);
+          v_refill := CASE
+            WHEN v_coins >= v_max_coins THEN v_now
+            ELSE v_refill + make_interval(secs => (v_ticks * v_refill_secs)::double precision)
+          END;
+        END IF;
+      ELSE
+        v_refill := v_now;
+      END IF;
+
+      IF v_coins IS DISTINCT FROM v_p.coins OR v_refill IS DISTINCT FROM v_p.last_refill_at THEN
+        UPDATE public.profiles SET coins = v_coins, last_refill_at = v_refill WHERE id = v_p.id;
+      END IF;
+
+      IF v_p.id = p_user_id THEN
+        v_join_coins := v_coins;
+        IF v_coins < v_room.entry_cost THEN v_joiner_short := true; END IF;
+      ELSIF v_coins < v_room.entry_cost THEN
+        v_other_short := true;
+      END IF;
+    END LOOP;
+
+    IF v_other_short THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'host_insufficient_coins');
+    END IF;
+    IF v_joiner_short THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'insufficient_coins', 'entry_cost', v_room.entry_cost, 'coins', v_join_coins);
+    END IF;
+
+    FOR v_p IN SELECT * FROM public.profiles WHERE id = ANY(v_all_ids) ORDER BY id LOOP
+      UPDATE public.profiles
+        SET coins = v_p.coins - v_room.entry_cost,
+            last_refill_at = CASE
+              WHEN v_p.coins >= v_max_coins OR (v_p.coins - v_room.entry_cost) >= v_max_coins THEN v_now
+              ELSE COALESCE(v_p.last_refill_at, v_now)
+            END
+        WHERE id = v_p.id;
+    END LOOP;
+  ELSE
+    SELECT * INTO v_joiner FROM public.profiles WHERE id = p_user_id FOR UPDATE;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'profile_not_found');
+    END IF;
+
+    v_coins := LEAST(v_hard_max, GREATEST(0, v_joiner.coins));
+    v_refill := COALESCE(v_joiner.last_refill_at, v_now);
+    IF v_coins < v_max_coins THEN
+      v_elapsed_secs := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (v_now - v_refill)))::bigint);
+      v_ticks := LEAST(v_elapsed_secs / v_refill_secs, 1000);
+      IF v_ticks > 0 THEN
+        v_coins := LEAST(v_max_coins, v_coins + (v_ticks * v_refill_amount)::integer);
+        v_refill := CASE
+          WHEN v_coins >= v_max_coins THEN v_now
+          ELSE v_refill + make_interval(secs => (v_ticks * v_refill_secs)::double precision)
+        END;
+      END IF;
+    ELSE
+      v_refill := v_now;
+    END IF;
+
+    IF v_coins IS DISTINCT FROM v_joiner.coins OR v_refill IS DISTINCT FROM v_joiner.last_refill_at THEN
+      UPDATE public.profiles SET coins = v_coins, last_refill_at = v_refill WHERE id = v_joiner.id;
+    END IF;
+
+    IF v_coins < v_room.entry_cost THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'insufficient_coins', 'entry_cost', v_room.entry_cost, 'coins', v_coins);
+    END IF;
   END IF;
 
   v_slot_id := CASE v_seat_count
@@ -301,26 +456,6 @@ BEGIN
       'tokens', jsonb_build_array(-1, -1, -1, -1)
     )
   );
-
-  v_status := CASE WHEN jsonb_array_length(v_players) >= v_max_players THEN 'playing' ELSE 'waiting' END;
-
-  IF v_status = 'playing' THEN
-    SELECT array_agg((elem->>'id')::uuid ORDER BY (elem->>'id')::uuid)
-      INTO v_pids
-      FROM jsonb_array_elements(v_players) elem;
-
-    PERFORM id FROM public.profiles WHERE id = ANY(v_pids) ORDER BY id FOR UPDATE;
-
-    FOR v_p IN SELECT * FROM public.profiles WHERE id = ANY(v_pids) LOOP
-      IF v_p.coins < v_room.entry_cost THEN
-        RETURN jsonb_build_object('ok', false, 'error', 'host_insufficient_coins');
-      END IF;
-    END LOOP;
-
-    UPDATE public.profiles
-      SET coins = coins - v_room.entry_cost
-      WHERE id = ANY(v_pids);
-  END IF;
 
   UPDATE public.game_rooms
     SET status = v_status,
