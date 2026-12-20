@@ -24,6 +24,7 @@ export function useAuth() {
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileLoadError, setProfileLoadError] = useState('');
   const [authError, setAuthError] = useState('');
+  const [dailyBonusNotice, setDailyBonusNotice] = useState(null);
   const [reloadCount, setReloadCount] = useState(0);
 
   const userId = user?.id ?? null;
@@ -46,6 +47,15 @@ export function useAuth() {
         }
       }
 
+      const bonusAwarded = Number(payload.daily_bonus_awarded);
+      if (Number.isFinite(bonusAwarded) && bonusAwarded > 0) {
+        const ls = Number(payload.login_streak);
+        setDailyBonusNotice({
+          amount: bonusAwarded,
+          loginStreak: Number.isFinite(ls) ? ls : 1,
+        });
+      }
+
       setProfile((prev) => {
         const id = payload.id ?? prev?.id ?? userId;
         const username = payload.username ?? prev?.username ?? '';
@@ -54,6 +64,8 @@ export function useAuth() {
         const nextCoins = Number(payload.coins);
         const nextStreak = Number(payload.streak);
         const nextBestStreak = Number(payload.best_streak);
+        const nextLoginStreak = Number(payload.login_streak);
+        const nextBestLoginStreak = Number(payload.best_login_streak);
 
         return {
           id,
@@ -63,6 +75,24 @@ export function useAuth() {
           best_streak: Number.isFinite(nextBestStreak)
             ? nextBestStreak
             : (prev?.best_streak ?? 0),
+          login_streak: Number.isFinite(nextLoginStreak)
+            ? nextLoginStreak
+            : (prev?.login_streak ?? 0),
+          best_login_streak: Number.isFinite(nextBestLoginStreak)
+            ? nextBestLoginStreak
+            : (prev?.best_login_streak ?? 0),
+          last_login_date:
+            typeof payload.last_login_date === 'string'
+              ? payload.last_login_date
+              : (prev?.last_login_date ?? null),
+          last_seen_at:
+            typeof payload.last_seen_at === 'string'
+              ? payload.last_seen_at
+              : (prev?.last_seen_at ?? null),
+          is_admin:
+            typeof payload.is_admin === 'boolean'
+              ? payload.is_admin
+              : (prev?.is_admin ?? false),
           last_refill_at:
             typeof payload.last_refill_at === 'string'
               ? payload.last_refill_at
@@ -115,6 +145,7 @@ export function useAuth() {
     if (!supabase || !userId) {
       setProfile(null);
       setClockOffsetMs(0);
+      setDailyBonusNotice(null);
       setProfileLoading(false);
       setProfileLoadError('');
       return undefined;
@@ -190,6 +221,7 @@ export function useAuth() {
     setProfile(null);
     setUser(null);
     setClockOffsetMs(0);
+    setDailyBonusNotice(null);
     setProfileLoadError('');
   }, []);
 
@@ -381,16 +413,23 @@ export function useAuth() {
     setAuthError('');
   }, []);
 
+  const clearDailyBonusNotice = useCallback(() => {
+    setDailyBonusNotice(null);
+  }, []);
+
   return {
     isSupabaseConfigured,
     user,
     profile,
+    isAdmin: Boolean(profile?.is_admin),
     clockOffsetMs,
     authLoading,
     profileLoading,
     profileLoadError,
     authError,
     clearAuthError,
+    dailyBonusNotice,
+    clearDailyBonusNotice,
     retryProfileLoad,
     signInWithGoogle,
     signOut,

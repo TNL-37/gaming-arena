@@ -11,6 +11,7 @@ import {
   getStreakMultiplier,
   formatNextRefillText,
 } from './walletEngine';
+import AdminDashboard from './components/AdminDashboard';
 import SnakeGame from './games/snake/SnakeGame';
 import Game2048 from './games/game2048/Game2048';
 import MinesweeperGame from './games/minesweeper/MinesweeperGame';
@@ -274,7 +275,17 @@ function UsernameModal({ onCreateProfile, onSignOut }) {
   );
 }
 
-function HowCoinsModal({ coins, maxCoins, streak, bestStreak, nextRefillText, isCloudMode, onClose }) {
+function HowCoinsModal({
+  coins,
+  maxCoins,
+  streak,
+  bestStreak,
+  loginStreak = 0,
+  bestLoginStreak = 0,
+  nextRefillText,
+  isCloudMode,
+  onClose,
+}) {
   const refillMinutes = Math.round(REFILL_INTERVAL_MS / 60000);
   const nextMultiplier = getStreakMultiplier(streak + 1);
 
@@ -326,6 +337,12 @@ function HowCoinsModal({ coins, maxCoins, streak, bestStreak, nextRefillText, is
             <div className="stat-label">WIN STREAK</div>
             <div className="stat-value" style={{ color: '#22c55e' }}>
               {streak} (BEST {bestStreak})
+            </div>
+          </div>
+          <div className="stat-box">
+            <div className="stat-label">LOGIN STREAK</div>
+            <div className="stat-value" style={{ color: '#facc15' }}>
+              {loginStreak}D (BEST {bestLoginStreak}D)
             </div>
           </div>
           <div className="stat-box">
@@ -1332,12 +1349,15 @@ export default function App() {
     isSupabaseConfigured: cloudConfigured,
     user,
     profile,
+    isAdmin,
     clockOffsetMs,
     authLoading,
     profileLoading,
     profileLoadError,
     authError,
     clearAuthError,
+    dailyBonusNotice,
+    clearDailyBonusNotice,
     retryProfileLoad,
     signInWithGoogle,
     signOut,
@@ -1357,25 +1377,30 @@ export default function App() {
       return;
     }
 
-    const { data, error } = await supabase
-      .from('game_rooms')
-      .select('*')
-      .in('status', ['waiting', 'playing'])
-      .contains('players', [{ id: user.id }])
-      .order('updated_at', { ascending: false })
-      .limit(10);
+    try {
+      const { data, error } = await supabase
+        .from('game_rooms')
+        .select('*')
+        .in('status', ['waiting', 'playing'])
+        .contains('players', [{ id: user.id }])
+        .order('updated_at', { ascending: false })
+        .limit(50);
 
-    if (!error && Array.isArray(data)) {
-      const byGame = {};
-      for (const room of data) {
-        const existing = byGame[room.game_id];
-        if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
-          byGame[room.game_id] = room;
+      if (!error && Array.isArray(data)) {
+        const byGame = {};
+        for (const room of data) {
+          const existing = byGame[room.game_id];
+          if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
+            byGame[room.game_id] = room;
+          }
         }
+        setActiveRooms(byGame);
       }
-      setActiveRooms(byGame);
+    } catch {
+      // Keep existing state on transient network failure
+    } finally {
+      setActiveRoomsLoaded(true);
     }
-    setActiveRoomsLoaded(true);
   }, [isCloudMode, user?.id]);
 
   const handleActiveRoomChange = useCallback((gameId, room) => {
@@ -1430,6 +1455,12 @@ export default function App() {
     };
   }, [isCloudMode, syncCloudWallet, refreshActiveRooms]);
 
+  useEffect(() => {
+    if (!dailyBonusNotice) return undefined;
+    const id = setTimeout(() => clearDailyBonusNotice(), 6000);
+    return () => clearTimeout(id);
+  }, [dailyBonusNotice, clearDailyBonusNotice]);
+
   const estimatedServerNow = nowMs + clockOffsetMs;
   const parsedLastRefill = profile?.last_refill_at
     ? Date.parse(profile.last_refill_at)
@@ -1453,6 +1484,8 @@ export default function App() {
   const maxCoins = MAX_COINS;
   const streak = isCloudMode ? profile.streak : localWallet.streak;
   const bestStreak = isCloudMode ? profile.best_streak : localWallet.bestStreak;
+  const loginStreak = isCloudMode ? (profile.login_streak ?? 0) : 0;
+  const bestLoginStreak = isCloudMode ? (profile.best_login_streak ?? 0) : 0;
   const nextRefillText = isCloudMode
     ? formatNextRefillText(
         { coins: profile.coins, lastRefillAt: cloudLastRefillMs },
@@ -1493,6 +1526,15 @@ export default function App() {
     if (profile) {
       return (
         <>
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className="pixel-tab pixel-tab-sm"
+              style={{ borderColor: '#facc15', color: '#facc15', textDecoration: 'none' }}
+            >
+              ADMIN
+            </Link>
+          )}
           <span
             className="topbar-badge"
             style={{ borderColor: '#22c55e', color: '#bbf7d0' }}
@@ -1548,6 +1590,7 @@ export default function App() {
           <Link to="/" className="topbar-wallet">
             {'\u{1FA99}'} {coins} / {maxCoins} {'\u2022'} {nextRefillText}
             {streak > 0 ? ` \u2022 \u{1F525} ${streak} STREAK` : ''}
+            {loginStreak > 0 ? ` \u2022 \u{1F4C5} ${loginStreak}D` : ''}
           </Link>
           <button
             type="button"
@@ -1569,13 +1612,30 @@ export default function App() {
         <div className="topbar-right">{renderTopbarRight()}</div>
       </nav>
 
+      {dailyBonusNotice && (
+        <div
+          className="toast-banner"
+          onClick={clearDailyBonusNotice}
+          title="Click to dismiss"
+          style={{
+            top: '72px',
+            background: '#14532d',
+            border: '3px solid #22c55e',
+            color: '#bbf7d0',
+            cursor: 'pointer',
+          }}
+        >
+          {'\u{1F4C5}'} DAY {dailyBonusNotice.loginStreak} LOGIN STREAK! +{dailyBonusNotice.amount} COINS
+        </div>
+      )}
+
       {authError && (
         <div
           className="toast-banner"
           onClick={clearAuthError}
           title="Click to dismiss"
           style={{
-            top: '72px',
+            top: dailyBonusNotice ? '122px' : '72px',
             background: '#7f1d1d',
             border: '3px solid #f43f5e',
             color: '#fecdd3',
@@ -1590,7 +1650,7 @@ export default function App() {
         <div
           className="toast-banner"
           style={{
-            top: authError ? '122px' : '72px',
+            top: authError || dailyBonusNotice ? '122px' : '72px',
             background: '#7f1d1d',
             border: '3px solid #f43f5e',
             color: '#fecdd3',
@@ -1626,6 +1686,8 @@ export default function App() {
           maxCoins={maxCoins}
           streak={streak}
           bestStreak={bestStreak}
+          loginStreak={loginStreak}
+          bestLoginStreak={bestLoginStreak}
           nextRefillText={nextRefillText}
           isCloudMode={isCloudMode}
           onClose={() => setShowCoinsGuide(false)}
@@ -1652,6 +1714,18 @@ export default function App() {
               onRetryProfile={retryProfileLoad}
               onOpenCoinsGuide={() => setShowCoinsGuide(true)}
               onOpenLeaderboard={() => setShowLeaderboard(true)}
+            />
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <AdminDashboard
+              isAdmin={isAdmin}
+              lockState={lockState}
+              onSignIn={signInWithGoogle}
+              onWalletChanged={syncCloudWallet}
+              onRoomsChanged={refreshActiveRooms}
             />
           }
         />
