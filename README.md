@@ -6,6 +6,13 @@ An offline-capable, retro 8-bit multi-game arcade web platform built with **Reac
 
 **Live Demo:** [https://gaming-arena-pro.vercel.app/](https://gaming-arena-pro.vercel.app/)
 
+## Screenshots
+
+| Home Hub | Gameplay |
+| :---: | :---: |
+| ![Gaming Arena Hub](docs/hub.png) | ![Gaming Arena Gameplay](docs/gameplay.png) |
+
+
 ## Features
 
 - **7 Playable Games**
