@@ -9,7 +9,7 @@ import {
   getDotsRankings,
 } from './dotsEngine';
 
-export default function DotsAndBoxesGame() {
+export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   const [phase, setPhase] = useState('SETUP');
   const [playerCount, setPlayerCount] = useState(2);
   const [sizeIdx, setSizeIdx] = useState(0);
@@ -23,6 +23,7 @@ export default function DotsAndBoxesGame() {
   const [turnIdx, setTurnIdx] = useState(0);
 
   const startGame = () => {
+    if (onConsumeTicket && !onConsumeTicket()) return;
     const active = configs.slice(0, playerCount).map((p, i) => ({
       ...p,
       name: p.name.trim() || `PLAYER ${i + 1}`,
@@ -45,11 +46,16 @@ export default function DotsAndBoxesGame() {
 
       if (result.isOver) {
         setPhase('OVER');
+        const maxScore = Math.max(...result.players.map((p) => p.score));
+        const winners = result.players.filter((p) => p.score === maxScore);
+        if (winners.length === 1) {
+          onMatchEnd?.(!winners[0].isBot);
+        }
       } else {
         setTurnIdx(result.nextTurnIdx);
       }
     },
-    [phase, board, players, turnIdx, gridSize]
+    [phase, board, players, turnIdx, gridSize, onMatchEnd]
   );
 
   useEffect(() => {

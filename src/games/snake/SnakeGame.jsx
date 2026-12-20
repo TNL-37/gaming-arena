@@ -13,7 +13,15 @@ import {
 
 const HIGH_SCORE_KEY = 'gaming_arena_snake_highscore';
 
-export default function SnakeGame() {
+function loadHighScore() {
+  try {
+    return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
   const canvasRef = useRef(null);
   const dirRef = useRef({ x: 1, y: 0 });
   const nextDirRef = useRef({ x: 1, y: 0 });
@@ -23,30 +31,52 @@ export default function SnakeGame() {
     food: spawnFood(INITIAL_SNAKE),
     score: 0,
   }));
-  const [highScore, setHighScore] = useState(() => {
-    return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
-  });
+  const [highScore, setHighScore] = useState(() => loadHighScore());
   const [isNewBest, setIsNewBest] = useState(false);
   const [status, setStatus] = useState('READY'); // READY | PLAYING | PAUSED | OVER
 
+  const gameRef = useRef(game);
+  const highScoreRef = useRef(highScore);
+  const isNewBestRef = useRef(false);
+  const statusRef = useRef(status);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
   const resetGame = useCallback(() => {
+    if (onConsumeTicket && !onConsumeTicket()) return;
     dirRef.current = { x: 1, y: 0 };
     nextDirRef.current = { x: 1, y: 0 };
-    setGame({
+    const fresh = {
       snake: INITIAL_SNAKE,
       food: spawnFood(INITIAL_SNAKE),
       score: 0,
-    });
+    };
+    gameRef.current = fresh;
+    isNewBestRef.current = false;
+    statusRef.current = 'PLAYING';
+    setGame(fresh);
     setIsNewBest(false);
     setStatus('PLAYING');
-  }, []);
+  }, [onConsumeTicket]);
 
-  const changeDirection = useCallback((nx, ny) => {
-    const candidate = { x: nx, y: ny };
-    if (isOppositeDirection(dirRef.current, candidate)) return;
-    nextDirRef.current = candidate;
-    setStatus((prev) => (prev === 'READY' ? 'PLAYING' : prev));
-  }, []);
+  const changeDirection = useCallback(
+    (nx, ny) => {
+      if (statusRef.current === 'OVER' || statusRef.current === 'PAUSED') return;
+      const candidate = { x: nx, y: ny };
+      if (isOppositeDirection(dirRef.current, candidate)) return;
+      if (statusRef.current === 'READY') {
+        if (onConsumeTicket && !onConsumeTicket()) return;
+        isNewBestRef.current = false;
+        setIsNewBest(false);
+        statusRef.current = 'PLAYING';
+        setStatus('PLAYING');
+      }
+      nextDirRef.current = candidate;
+    },
+    [onConsumeTicket]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -75,27 +105,35 @@ export default function SnakeGame() {
       const dir = nextDirRef.current;
       dirRef.current = dir;
 
-      setGame((prev) => {
-        const result = stepSnake(prev, dir);
-        if (result.gameOver) {
-          setStatus('OVER');
-          return prev;
-        }
-        if (result.ateFood && result.score > highScore) {
-          setHighScore(result.score);
-          setIsNewBest(true);
+      const result = stepSnake(gameRef.current, dir);
+      if (result.gameOver) {
+        statusRef.current = 'OVER';
+        setStatus('OVER');
+        onMatchEnd?.(isNewBestRef.current);
+        return;
+      }
+      if (result.ateFood && result.score > highScoreRef.current) {
+        highScoreRef.current = result.score;
+        isNewBestRef.current = true;
+        setHighScore(result.score);
+        setIsNewBest(true);
+        try {
           localStorage.setItem(HIGH_SCORE_KEY, String(result.score));
+        } catch {
+          // Ignore storage errors
         }
-        return {
-          snake: result.snake,
-          food: result.food,
-          score: result.score,
-        };
-      });
+      }
+      const nextGame = {
+        snake: result.snake,
+        food: result.food,
+        score: result.score,
+      };
+      gameRef.current = nextGame;
+      setGame(nextGame);
     }, speed);
 
     return () => clearInterval(interval);
-  }, [status, game.score, highScore]);
+  }, [status, game.score, onMatchEnd]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

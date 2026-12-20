@@ -24,7 +24,7 @@ const PIECE_UNICODE = {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-export default function ChessGame({ onMatchEnd }) {
+export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   const [phase, setPhase] = useState('SETUP');
   const [mode, setMode] = useState('bot'); // 'bot' | 'pvp'
   const [difficulty, setDifficulty] = useState('medium');
@@ -47,6 +47,7 @@ export default function ChessGame({ onMatchEnd }) {
   }, [chess, selectedSq, phase, isBotTurn]);
 
   const startGame = () => {
+    if (onConsumeTicket && !onConsumeTicket()) return;
     const fresh = new Chess();
     setFen(fresh.fen());
     setSelectedSq(null);

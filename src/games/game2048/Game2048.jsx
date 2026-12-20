@@ -25,22 +25,37 @@ const TILE_COLORS = {
   2048: { bg: '#a855f7', text: '#ffffff' },
 };
 
-export default function Game2048() {
+function loadHighScore() {
+  try {
+    return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export default function Game2048({ onMatchEnd, onConsumeTicket }) {
   const [board, setBoard] = useState(() => initBoard());
   const [score, setScore] = useState(0);
-  const [highScore, setHighScore] = useState(() => {
-    return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
-  });
+  const [highScore, setHighScore] = useState(() => loadHighScore());
   const [status, setStatus] = useState('PLAYING'); // PLAYING | WON | OVER
   const [keepPlaying, setKeepPlaying] = useState(false);
   const touchStartRef = useRef(null);
+  const didConsumeInitialRef = useRef(false);
+
+  // Consume the HomeHub entry ticket on first mount so mid-game RESTART charges properly
+  useEffect(() => {
+    if (didConsumeInitialRef.current) return;
+    didConsumeInitialRef.current = true;
+    onConsumeTicket?.();
+  }, [onConsumeTicket]);
 
   const resetGame = useCallback(() => {
+    if (onConsumeTicket && !onConsumeTicket()) return;
     setBoard(initBoard());
     setScore(0);
     setStatus('PLAYING');
     setKeepPlaying(false);
-  }, []);
+  }, [onConsumeTicket]);
 
   const handleMove = useCallback(
     (direction) => {
@@ -57,16 +72,24 @@ export default function Game2048() {
 
       if (nextScore > highScore) {
         setHighScore(nextScore);
-        localStorage.setItem(HIGH_SCORE_KEY, String(nextScore));
+        try {
+          localStorage.setItem(HIGH_SCORE_KEY, String(nextScore));
+        } catch {
+          // Ignore storage errors
+        }
       }
 
       if (!keepPlaying && has2048(withNewTile)) {
         setStatus('WON');
+        onMatchEnd?.(true);
       } else if (!canMove(withNewTile)) {
         setStatus('OVER');
+        if (!keepPlaying) {
+          onMatchEnd?.(false);
+        }
       }
     },
-    [board, score, highScore, status, keepPlaying]
+    [board, score, highScore, status, keepPlaying, onMatchEnd]
   );
 
   useEffect(() => {

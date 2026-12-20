@@ -63,7 +63,7 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
   );
 }
 
-export default function LudoGame({ onMatchEnd }) {
+export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
   const [phase, setPhase] = useState('SETUP');
   const [playerCount, setPlayerCount] = useState(2);
   const [configs, setConfigs] = useState(
@@ -98,6 +98,7 @@ export default function LudoGame({ onMatchEnd }) {
     playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
 
   const startGame = () => {
+    if (onConsumeTicket && !onConsumeTicket()) return;
     clearTimers();
     const initialized = activeSlots.map((slotId) => {
       const cfg = configs[slotId];

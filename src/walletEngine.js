@@ -1,5 +1,6 @@
 export const WALLET_STORAGE_KEY = 'gaming_arena_wallet_v1';
 export const MAX_COINS = 1000;
+export const HARD_MAX_COINS = 50000;
 export const REFILL_AMOUNT = 50;
 export const REFILL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -44,7 +45,7 @@ export function parseAndValidateWallet(raw, now = Date.now()) {
         : streak;
 
     return {
-      coins: Math.max(0, Math.min(MAX_COINS, Math.floor(parsed.coins))),
+      coins: Math.max(0, Math.min(HARD_MAX_COINS, Math.floor(parsed.coins))),
       lastRefillAt: Math.min(now, parsed.lastRefillAt),
       streak,
       bestStreak,
@@ -55,13 +56,16 @@ export function parseAndValidateWallet(raw, now = Date.now()) {
 }
 
 export function syncWallet(wallet, now = Date.now()) {
-  const safeCoins = Math.max(0, Math.min(MAX_COINS, Number(wallet?.coins) || 0));
+  const safeCoins = Math.max(
+    0,
+    Math.min(HARD_MAX_COINS, Math.floor(Number(wallet?.coins) || 0))
+  );
   const lastRefillAt = Number(wallet?.lastRefillAt) || now;
   const streak = Math.max(0, Math.floor(Number(wallet?.streak) || 0));
   const bestStreak = Math.max(streak, Math.floor(Number(wallet?.bestStreak) || 0));
 
   if (safeCoins >= MAX_COINS) {
-    return { coins: MAX_COINS, lastRefillAt: now, streak, bestStreak };
+    return { coins: safeCoins, lastRefillAt: now, streak, bestStreak };
   }
 
   const elapsed = Math.max(0, now - lastRefillAt);
@@ -97,7 +101,7 @@ export function spendFromWallet(wallet, amount, now = Date.now()) {
     wallet: {
       ...synced,
       coins: nextCoins,
-      lastRefillAt: wasFull ? now : synced.lastRefillAt,
+      lastRefillAt: wasFull || nextCoins >= MAX_COINS ? now : synced.lastRefillAt,
     },
   };
 }
@@ -108,7 +112,7 @@ export function rewardWinInWallet(wallet, entryCost, now = Date.now()) {
   const multiplier = getStreakMultiplier(nextStreak);
   const safeCost = Math.max(0, Math.floor(Number(entryCost) || 0));
   const payout = Math.round(safeCost * multiplier);
-  const nextCoins = Math.min(MAX_COINS, synced.coins + payout);
+  const nextCoins = Math.min(HARD_MAX_COINS, synced.coins + payout);
 
   return {
     payout,

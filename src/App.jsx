@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import SnakeGame from './games/snake/SnakeGame';
@@ -225,31 +225,79 @@ function HomeHub({ coins, spendCoins }) {
   );
 }
 
-function GameShell({ game, recordWin, recordLoss }) {
+function GameShell({ game, coins, spendCoins, recordWin, recordLoss }) {
   const [showHelp, setShowHelp] = useState(false);
   const [rewardBanner, setRewardBanner] = useState('');
+  const [entryError, setEntryError] = useState('');
 
-  const handleMatchEnd = (won) => {
-    if (won) {
-      const { payout, multiplier, streak } = recordWin(game.cost);
-      setRewardBanner(
-        `🪙 +${payout} COINS REFUNDED (${multiplier.toFixed(2)}x • 🔥 ${streak} STREAK)`
-      );
-    } else {
-      recordLoss();
+  // Entry fee paid on HomeHub grants one free first start inside GameShell
+  const ticketActiveRef = useRef(true);
+  const hasSettledMatchRef = useRef(false);
+
+  useEffect(() => {
+    if (!entryError) return;
+    const id = setTimeout(() => setEntryError(''), 3500);
+    return () => clearTimeout(id);
+  }, [entryError]);
+
+  const handleConsumeTicket = useCallback(() => {
+    if (ticketActiveRef.current) {
+      ticketActiveRef.current = false;
+      hasSettledMatchRef.current = false;
       setRewardBanner('');
+      setEntryError('');
+      return true;
     }
+
+    const ok = spendCoins(game.cost);
+    if (!ok) {
+      setEntryError(
+        `NEED ${game.cost} COINS TO PLAY AGAIN — WAIT FOR REFILL OR GO BACK TO ARENA`
+      );
+      return false;
+    }
+
+    hasSettledMatchRef.current = false;
+    setRewardBanner('');
+    setEntryError('');
+    return true;
+  }, [spendCoins, game.cost]);
+
+  const handleMatchEnd = useCallback(
+    (won) => {
+      if (hasSettledMatchRef.current) return;
+      hasSettledMatchRef.current = true;
+      ticketActiveRef.current = false;
+
+      if (won) {
+        const { payout, multiplier, streak } = recordWin(game.cost);
+        setRewardBanner(
+          `🪙 +${payout} COINS (${multiplier.toFixed(2)}x • 🔥 ${streak} STREAK)`
+        );
+      } else {
+        recordLoss();
+        setRewardBanner('');
+      }
+    },
+    [recordWin, recordLoss, game.cost]
+  );
+
+  const gameProps = {
+    onMatchEnd: handleMatchEnd,
+    onConsumeTicket: handleConsumeTicket,
+    entryCost: game.cost,
+    canAfford: coins >= game.cost,
   };
 
   const renderGame = () => {
-    if (game.id === 'snake') return <SnakeGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === '2048') return <Game2048 onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'minesweeper') return <MinesweeperGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'sudoku') return <SudokuGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'solitaire') return <SolitaireGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'ludo') return <LudoGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame onMatchEnd={handleMatchEnd} />;
-    if (game.id === 'chess') return <ChessGame onMatchEnd={handleMatchEnd} />;
+    if (game.id === 'snake') return <SnakeGame {...gameProps} />;
+    if (game.id === '2048') return <Game2048 {...gameProps} />;
+    if (game.id === 'minesweeper') return <MinesweeperGame {...gameProps} />;
+    if (game.id === 'sudoku') return <SudokuGame {...gameProps} />;
+    if (game.id === 'solitaire') return <SolitaireGame {...gameProps} />;
+    if (game.id === 'ludo') return <LudoGame {...gameProps} />;
+    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame {...gameProps} />;
+    if (game.id === 'chess') return <ChessGame {...gameProps} />;
     return null;
   };
 
@@ -273,18 +321,53 @@ function GameShell({ game, recordWin, recordLoss }) {
 
       {rewardBanner && (
         <div
+          onClick={() => setRewardBanner('')}
+          title="Click to dismiss"
           style={{
-            margin: '0 auto 12px',
-            padding: '8px 14px',
+            position: 'fixed',
+            top: '68px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 2000,
+            padding: '10px 16px',
             background: '#14532d',
-            border: '2px solid #22c55e',
+            border: '3px solid #22c55e',
+            boxShadow: '0 6px 0 rgba(0,0,0,0.6)',
             color: '#bbf7d0',
             fontFamily: 'var(--font-pixel)',
             fontSize: '10px',
             textAlign: 'center',
+            cursor: 'pointer',
+            maxWidth: '92vw',
           }}
         >
           {rewardBanner}
+        </div>
+      )}
+
+      {entryError && (
+        <div
+          onClick={() => setEntryError('')}
+          title="Click to dismiss"
+          style={{
+            position: 'fixed',
+            top: rewardBanner ? '114px' : '68px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 2000,
+            padding: '10px 16px',
+            background: '#7f1d1d',
+            border: '3px solid #f43f5e',
+            boxShadow: '0 6px 0 rgba(0,0,0,0.6)',
+            color: '#fecdd3',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '10px',
+            textAlign: 'center',
+            cursor: 'pointer',
+            maxWidth: '92vw',
+          }}
+        >
+          {entryError}
         </div>
       )}
 
@@ -399,7 +482,10 @@ export default function App() {
             path={`/${game.id}`}
             element={
               <GameShell
+                key={game.id}
                 game={game}
+                coins={coins}
+                spendCoins={spendCoins}
                 recordWin={recordWin}
                 recordLoss={recordLoss}
               />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   DIFFICULTIES,
@@ -42,7 +42,7 @@ function recordDailyWin(todayKey) {
   return updated;
 }
 
-export default function SudokuGame() {
+export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
   const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
   const [puzzleData, setPuzzleData] = useState(() => generatePuzzle(DIFFICULTIES.EASY));
   const [board, setBoard] = useState(() => puzzleData.puzzle.map((r) => [...r]));
@@ -52,25 +52,44 @@ export default function SudokuGame() {
   const [won, setWon] = useState(false);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
 
-  const startNewGame = useCallback((nextMode = mode) => {
-    const data =
-      nextMode === 'DAILY'
-        ? generateDailyPuzzle(getTodayDateKey())
-        : generatePuzzle(DIFFICULTIES[nextMode]);
-    setMode(nextMode);
-    setPuzzleData(data);
-    setBoard(data.puzzle.map((r) => [...r]));
-    setSelected(null);
-    setMistakes(0);
-    setHintsLeft(MAX_HINTS);
-    setWon(false);
-  }, [mode]);
+  const hasTicketRef = useRef(false);
+  const hasMadeMoveRef = useRef(false);
+
+  const startNewGame = useCallback(
+    (nextMode = mode) => {
+      if (won || hasMadeMoveRef.current) {
+        if (onConsumeTicket && !onConsumeTicket()) return;
+        hasTicketRef.current = true;
+      }
+      hasMadeMoveRef.current = false;
+
+      const data =
+        nextMode === 'DAILY'
+          ? generateDailyPuzzle(getTodayDateKey())
+          : generatePuzzle(DIFFICULTIES[nextMode]);
+      setMode(nextMode);
+      setPuzzleData(data);
+      setBoard(data.puzzle.map((r) => [...r]));
+      setSelected(null);
+      setMistakes(0);
+      setHintsLeft(MAX_HINTS);
+      setWon(false);
+    },
+    [mode, won, onConsumeTicket]
+  );
 
   const placeNumber = useCallback(
     (num) => {
-      if (!selected || won) return;
+      if (!selected || won) return false;
       const [r, c] = selected;
-      if (puzzleData.puzzle[r][c] !== 0) return;
+      if (puzzleData.puzzle[r][c] !== 0) return false;
+      if (board[r][c] === num) return false;
+
+      if (!hasTicketRef.current) {
+        if (onConsumeTicket && !onConsumeTicket()) return false;
+        hasTicketRef.current = true;
+      }
+      hasMadeMoveRef.current = true;
 
       const next = board.map((row) => [...row]);
       next[r][c] = num;
@@ -85,12 +104,16 @@ export default function SudokuGame() {
       );
       if (isComplete) {
         setWon(true);
+        hasTicketRef.current = false;
+        hasMadeMoveRef.current = false;
         if (mode === 'DAILY') {
           setDailyMeta(recordDailyWin(getTodayDateKey()));
         }
+        onMatchEnd?.(true);
       }
+      return true;
     },
-    [selected, won, puzzleData, board, mode]
+    [selected, won, puzzleData, board, mode, onConsumeTicket, onMatchEnd]
   );
 
   const handleHint = () => {
@@ -99,8 +122,10 @@ export default function SudokuGame() {
     if (puzzleData.puzzle[r][c] !== 0) return;
     if (board[r][c] === puzzleData.solution[r][c]) return;
 
-    placeNumber(puzzleData.solution[r][c]);
-    setHintsLeft((h) => h - 1);
+    const placed = placeNumber(puzzleData.solution[r][c]);
+    if (placed) {
+      setHintsLeft((h) => h - 1);
+    }
   };
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   SUITS,
@@ -8,20 +8,40 @@ import {
   removeSelectedFromState,
 } from './solitaireEngine';
 
-export default function SolitaireGame() {
+export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
   const [game, setGame] = useState(dealGame);
   const [selected, setSelected] = useState(null);
   const [moves, setMoves] = useState(0);
 
-  const resetGame = useCallback(() => {
-    setGame(dealGame());
-    setSelected(null);
-    setMoves(0);
-  }, []);
+  const hasTicketRef = useRef(false);
+  const hasMadeMoveRef = useRef(false);
 
   const won = game.foundations.every((f) => f.length === 13);
 
+  const ensureTicket = useCallback(() => {
+    if (!hasTicketRef.current) {
+      if (onConsumeTicket && !onConsumeTicket()) return false;
+      hasTicketRef.current = true;
+    }
+    hasMadeMoveRef.current = true;
+    return true;
+  }, [onConsumeTicket]);
+
+  const resetGame = useCallback(() => {
+    if (won || hasMadeMoveRef.current) {
+      if (onConsumeTicket && !onConsumeTicket()) return;
+      hasTicketRef.current = true;
+    }
+    hasMadeMoveRef.current = false;
+    setGame(dealGame());
+    setSelected(null);
+    setMoves(0);
+  }, [won, onConsumeTicket]);
+
   const drawFromStock = () => {
+    if (game.stock.length === 0 && game.waste.length === 0) return;
+    if (!ensureTicket()) return;
+
     setSelected(null);
     setGame((prev) => {
       if (prev.stock.length === 0) {
@@ -51,14 +71,23 @@ export default function SolitaireGame() {
     const cards = getSelectedCards();
     if (!cards || cards.length !== 1) return;
     if (!canPlaceOnFoundation(cards[0], game.foundations[fIdx], SUITS[fIdx].symbol)) return;
+    if (!ensureTicket()) return;
 
-    setGame((prev) => {
-      const next = removeSelectedFromState(prev, selected);
-      next.foundations[fIdx].push(cards[0]);
-      return next;
-    });
+    const next = removeSelectedFromState(game, selected);
+    const nextFoundations = next.foundations.map((pile, i) =>
+      i === fIdx ? [...pile, cards[0]] : pile
+    );
+    const updated = { ...next, foundations: nextFoundations };
+
+    setGame(updated);
     setSelected(null);
     setMoves((m) => m + 1);
+
+    if (nextFoundations.every((f) => f.length === 13)) {
+      hasTicketRef.current = false;
+      hasMadeMoveRef.current = false;
+      onMatchEnd?.(true);
+    }
   };
 
   const tryMoveToTableau = (targetCol) => {
@@ -69,12 +98,14 @@ export default function SolitaireGame() {
       return;
     }
     if (!canPlaceOnTableau(cards[0], game.tableau[targetCol])) return;
+    if (!ensureTicket()) return;
 
-    setGame((prev) => {
-      const next = removeSelectedFromState(prev, selected);
-      next.tableau[targetCol] = [...next.tableau[targetCol], ...cards];
-      return next;
-    });
+    const next = removeSelectedFromState(game, selected);
+    const nextTableau = next.tableau.map((col, i) =>
+      i === targetCol ? [...col, ...cards] : col
+    );
+
+    setGame({ ...next, tableau: nextTableau });
     setSelected(null);
     setMoves((m) => m + 1);
   };

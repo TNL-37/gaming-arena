@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   DIFFICULTIES,
@@ -19,7 +19,7 @@ const NUM_COLORS = {
   8: '#e2e8f0',
 };
 
-export default function MinesweeperGame() {
+export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
   const [difficulty, setDifficulty] = useState('EASY');
   const { rows, cols, mines, cellPx } = DIFFICULTIES[difficulty];
 
@@ -29,8 +29,14 @@ export default function MinesweeperGame() {
   const [flagMode, setFlagMode] = useState(false);
   const [seconds, setSeconds] = useState(0);
 
+  const hasTicketRef = useRef(false);
+
   const resetGame = useCallback(
     (diffKey = difficulty) => {
+      if (status !== 'READY') {
+        if (onConsumeTicket && !onConsumeTicket()) return;
+        hasTicketRef.current = true;
+      }
       const cfg = DIFFICULTIES[diffKey];
       setDifficulty(diffKey);
       setGrid(createEmptyGrid(cfg.rows, cfg.cols));
@@ -38,7 +44,7 @@ export default function MinesweeperGame() {
       setStatus('READY');
       setSeconds(0);
     },
-    [difficulty]
+    [difficulty, status, onConsumeTicket]
   );
 
   useEffect(() => {
@@ -70,6 +76,10 @@ export default function MinesweeperGame() {
 
     let currentGrid = grid;
     if (firstClick) {
+      if (!hasTicketRef.current) {
+        if (onConsumeTicket && !onConsumeTicket()) return;
+        hasTicketRef.current = true;
+      }
       currentGrid = placeMines(rows, cols, mines, r, c);
       setFirstClick(false);
       setStatus('PLAYING');
@@ -84,6 +94,8 @@ export default function MinesweeperGame() {
       );
       setGrid(revealed);
       setStatus('LOST');
+      hasTicketRef.current = false;
+      onMatchEnd?.(false);
       return;
     }
 
@@ -92,6 +104,8 @@ export default function MinesweeperGame() {
 
     if (isBoardCleared(updated)) {
       setStatus('WON');
+      hasTicketRef.current = false;
+      onMatchEnd?.(true);
     }
   };
 
