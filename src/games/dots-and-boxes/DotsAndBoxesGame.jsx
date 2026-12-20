@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
@@ -11,9 +11,26 @@ import {
   getDotsRankings,
 } from './dotsEngine';
 
-export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCost = 150 }) {
-  const [phase, setPhase] = useState('SETUP'); // SETUP | ONLINE_LOBBY | PLAYING | OVER
-  const [mode, setMode] = useState('local'); // 'local' | 'online'
+export default function DotsAndBoxesGame({
+  onMatchEnd,
+  onConsumeTicket,
+  entryCost = 150,
+  currentUserId: propUserId = null,
+  initialRoom = null,
+  onActiveRoomChange,
+  onSyncWallet,
+}) {
+  const hasInitialOnline =
+    initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+
+  const [phase, setPhase] = useState(() =>
+    hasInitialOnline
+      ? initialRoom.status === 'playing'
+        ? 'PLAYING'
+        : 'ONLINE_LOBBY'
+      : 'SETUP'
+  ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
+  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'local')); // 'local' | 'online'
   const [playerCount, setPlayerCount] = useState(2);
   const [sizeIdx, setSizeIdx] = useState(0);
   const [configs, setConfigs] = useState(DEFAULT_PLAYERS);
@@ -27,17 +44,69 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
   const [turnIdx, setTurnIdx] = useState(0);
 
   // Online multiplayer state
-  const [currentUserId, setCurrentUserId] = useState(null);
-  const [onlineRoom, setOnlineRoom] = useState(null);
+  const [fetchedUserId, setFetchedUserId] = useState(null);
+  const currentUserId = propUserId ?? fetchedUserId;
+  const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
 
+  const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
+  const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const onActiveRoomChangeRef = useRef(onActiveRoomChange);
+  const onSyncWalletRef = useRef(onSyncWallet);
+
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    onActiveRoomChangeRef.current = onActiveRoomChange;
+  }, [onActiveRoomChange]);
+
+  useEffect(() => {
+    onSyncWalletRef.current = onSyncWallet;
+  }, [onSyncWallet]);
+
+  useEffect(() => {
+    if (propUserId || !isSupabaseConfigured || !supabase) return;
     supabase.auth.getUser().then(({ data }) => {
-      setCurrentUserId(data?.user?.id ?? null);
+      setFetchedUserId(data?.user?.id ?? null);
     });
+  }, [propUserId]);
+
+  const applyOnlineRoom = useCallback((updated) => {
+    if (!updated) {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      return;
+    }
+
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = updated.status;
+
+    setOnlineRoom(updated);
+    onActiveRoomChangeRef.current?.(updated);
+
+    if (updated.status === 'playing') {
+      setMode('online');
+      setPhase('PLAYING');
+      if (prev !== 'playing') onSyncWalletRef.current?.();
+    } else if (updated.status === 'finished') {
+      setMode('online');
+      setPhase('OVER');
+      if (prev !== 'finished') onSyncWalletRef.current?.();
+    } else if (updated.status === 'cancelled') {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+    }
   }, []);
+
+  useEffect(() => {
+    if (didAutoRejoinRef.current) return;
+    if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
+      didAutoRejoinRef.current = true;
+      applyOnlineRoom(initialRoom);
+    }
+  }, [initialRoom, applyOnlineRoom]);
 
   const callDotsServer = useCallback(
     async (payload) => {
@@ -55,10 +124,22 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
     [gridSize]
   );
 
-  // Subscribe to active online room updates
+  // Subscribe to active online room updates (and sync once on connect)
   useEffect(() => {
     const roomCode = onlineRoom?.code;
     if (!supabase || !roomCode) return undefined;
+
+    let cancelled = false;
+    const syncLatestRoom = async () => {
+      const { data } = await supabase
+        .from('game_rooms')
+        .select('*')
+        .eq('code', roomCode)
+        .maybeSingle();
+      if (!cancelled && data) {
+        applyOnlineRoom(data);
+      }
+    };
 
     const channel = supabase
       .channel(`dots-room-${roomCode}`)
@@ -71,25 +152,20 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
           filter: `code=eq.${roomCode}`,
         },
         (payload) => {
-          const updated = payload.new;
-          if (!updated) return;
-          setOnlineRoom(updated);
-          if (updated.status === 'playing') {
-            setPhase('PLAYING');
-          } else if (updated.status === 'finished') {
-            setPhase('OVER');
-          } else if (updated.status === 'cancelled') {
-            setOnlineRoom(null);
-            setPhase('ONLINE_LOBBY');
-          }
+          if (payload.new) applyOnlineRoom(payload.new);
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          syncLatestRoom();
+        }
+      });
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [onlineRoom?.code]);
+  }, [onlineRoom?.code, applyOnlineRoom]);
 
   const isOnline = mode === 'online';
   const onlineState = onlineRoom?.state || {};
@@ -158,8 +234,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
           );
           return;
         }
-        setOnlineRoom(res.room);
-        if (res.room.status === 'finished') setPhase('OVER');
+        applyOnlineRoom(res.room);
         return;
       }
 
@@ -187,6 +262,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
       onlineBusy,
       isMyOnlineTurn,
       callDotsServer,
+      applyOnlineRoom,
       board,
       players,
       turnIdx,
@@ -216,12 +292,10 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
         accentColor="#ec4899"
         currentUserId={currentUserId}
         activeRoom={onlineRoom}
-        onRoomChange={(room) => {
-          setOnlineRoom(room);
-          if (room?.status === 'playing') setPhase('PLAYING');
-        }}
+        onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callDotsServer}
         onBack={() => {
+          prevStatusRef.current = null;
           setOnlineRoom(null);
           setPhase('SETUP');
         }}
@@ -432,7 +506,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
               ? `\u{1F916} ${currentPlayer.name} THINKING...`
               : isOnline
                 ? isMyOnlineTurn
-                  ? 'YOUR TURN — TAP A LINE'
+                  ? 'YOUR TURN \u2014 TAP A LINE'
                   : `WAITING FOR @${currentPlayer.name}...`
                 : `${currentPlayer.name}'S TURN`}
         </div>
@@ -631,6 +705,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
           onClick={() => {
+            prevStatusRef.current = null;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}
@@ -649,6 +724,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
           onPlayAgain={
             isOnline
               ? () => {
+                  prevStatusRef.current = null;
                   setOnlineRoom(null);
                   setPhase('ONLINE_LOBBY');
                 }
@@ -656,6 +732,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket, entryCos
           }
           secondaryLabel="CHANGE SETUP"
           onSecondary={() => {
+            prevStatusRef.current = null;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}

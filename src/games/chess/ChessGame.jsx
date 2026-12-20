@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Chess } from 'chess.js';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
@@ -26,9 +26,26 @@ const PIECE_UNICODE = {
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
-export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200 }) {
-  const [phase, setPhase] = useState('SETUP'); // SETUP | ONLINE_LOBBY | PLAYING | OVER
-  const [mode, setMode] = useState('bot'); // 'bot' | 'pvp' | 'online'
+export default function ChessGame({
+  onMatchEnd,
+  onConsumeTicket,
+  entryCost = 200,
+  currentUserId: propUserId = null,
+  initialRoom = null,
+  onActiveRoomChange,
+  onSyncWallet,
+}) {
+  const hasInitialOnline =
+    initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+
+  const [phase, setPhase] = useState(() =>
+    hasInitialOnline
+      ? initialRoom.status === 'playing'
+        ? 'PLAYING'
+        : 'ONLINE_LOBBY'
+      : 'SETUP'
+  ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
+  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'bot')); // 'bot' | 'pvp' | 'online'
   const [difficulty, setDifficulty] = useState('medium');
   const [playerColor, setPlayerColor] = useState('w');
 
@@ -41,18 +58,70 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
   const [result, setResult] = useState(null);
 
   // Online multiplayer state
-  const [currentUserId, setCurrentUserId] = useState(null);
-  const [onlineRoom, setOnlineRoom] = useState(null);
+  const [fetchedUserId, setFetchedUserId] = useState(null);
+  const currentUserId = propUserId ?? fetchedUserId;
+  const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [clockTick, setClockTick] = useState(() => Date.now());
 
+  const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
+  const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const onActiveRoomChangeRef = useRef(onActiveRoomChange);
+  const onSyncWalletRef = useRef(onSyncWallet);
+
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    onActiveRoomChangeRef.current = onActiveRoomChange;
+  }, [onActiveRoomChange]);
+
+  useEffect(() => {
+    onSyncWalletRef.current = onSyncWallet;
+  }, [onSyncWallet]);
+
+  useEffect(() => {
+    if (propUserId || !isSupabaseConfigured || !supabase) return;
     supabase.auth.getUser().then(({ data }) => {
-      setCurrentUserId(data?.user?.id ?? null);
+      setFetchedUserId(data?.user?.id ?? null);
     });
+  }, [propUserId]);
+
+  const applyOnlineRoom = useCallback((updated) => {
+    if (!updated) {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      return;
+    }
+
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = updated.status;
+
+    setOnlineRoom(updated);
+    onActiveRoomChangeRef.current?.(updated);
+
+    if (updated.status === 'playing') {
+      setMode('online');
+      setPhase('PLAYING');
+      if (prev !== 'playing') onSyncWalletRef.current?.();
+    } else if (updated.status === 'finished') {
+      setMode('online');
+      setPhase('OVER');
+      if (prev !== 'finished') onSyncWalletRef.current?.();
+    } else if (updated.status === 'cancelled') {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+    }
   }, []);
+
+  useEffect(() => {
+    if (didAutoRejoinRef.current) return;
+    if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
+      didAutoRejoinRef.current = true;
+      applyOnlineRoom(initialRoom);
+    }
+  }, [initialRoom, applyOnlineRoom]);
 
   const callChessServer = useCallback(async (payload) => {
     if (!supabase) return { ok: false, error: 'offline' };
@@ -63,10 +132,22 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
     return data || { ok: false, error: 'empty_response' };
   }, []);
 
-  // Subscribe to active online room updates
+  // Subscribe to active online room updates (and sync once on connect)
   useEffect(() => {
     const roomCode = onlineRoom?.code;
     if (!supabase || !roomCode) return undefined;
+
+    let cancelled = false;
+    const syncLatestRoom = async () => {
+      const { data } = await supabase
+        .from('game_rooms')
+        .select('*')
+        .eq('code', roomCode)
+        .maybeSingle();
+      if (!cancelled && data) {
+        applyOnlineRoom(data);
+      }
+    };
 
     const channel = supabase
       .channel(`chess-room-${roomCode}`)
@@ -79,25 +160,20 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
           filter: `code=eq.${roomCode}`,
         },
         (payload) => {
-          const updated = payload.new;
-          if (!updated) return;
-          setOnlineRoom(updated);
-          if (updated.status === 'playing') {
-            setPhase('PLAYING');
-          } else if (updated.status === 'finished') {
-            setPhase('OVER');
-          } else if (updated.status === 'cancelled') {
-            setOnlineRoom(null);
-            setPhase('ONLINE_LOBBY');
-          }
+          if (payload.new) applyOnlineRoom(payload.new);
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          syncLatestRoom();
+        }
+      });
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [onlineRoom?.code]);
+  }, [onlineRoom?.code, applyOnlineRoom]);
 
   // Turn countdown tick for online games
   useEffect(() => {
@@ -190,8 +266,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
           setOnlineError(res?.error === 'not_your_turn' ? 'Wait for your turn.' : 'Move rejected by server.');
           return false;
         }
-        setOnlineRoom(res.room);
-        if (res.room.status === 'finished') setPhase('OVER');
+        applyOnlineRoom(res.room);
         return true;
       }
 
@@ -206,7 +281,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
       finishIfOver(next);
       return true;
     },
-    [isOnline, onlineRoom?.code, onlineBusy, callChessServer, fen, finishIfOver]
+    [isOnline, onlineRoom?.code, onlineBusy, callChessServer, applyOnlineRoom, fen, finishIfOver]
   );
 
   useEffect(() => {
@@ -261,8 +336,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
       const res = await callChessServer({ action: 'resign', code: onlineRoom.code });
       setOnlineBusy(false);
       if (res?.ok) {
-        setOnlineRoom(res.room);
-        setPhase('OVER');
+        applyOnlineRoom(res.room);
       } else {
         setOnlineError('Could not resign. Please retry.');
       }
@@ -287,8 +361,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
     const res = await callChessServer({ action: 'claim_timeout', code: onlineRoom.code });
     setOnlineBusy(false);
     if (res?.ok) {
-      setOnlineRoom(res.room);
-      setPhase('OVER');
+      applyOnlineRoom(res.room);
     } else {
       setOnlineError('Opponent still has time left.');
     }
@@ -304,12 +377,12 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
         currentUserId={currentUserId}
         activeRoom={onlineRoom}
         onRoomChange={(room) => {
-          setOnlineRoom(room);
           setSelectedSq(null);
-          if (room?.status === 'playing') setPhase('PLAYING');
+          applyOnlineRoom(room);
         }}
         onCallServer={callChessServer}
         onBack={() => {
+          prevStatusRef.current = null;
           setOnlineRoom(null);
           setPhase('SETUP');
         }}
@@ -640,6 +713,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
           onClick={() => {
+            prevStatusRef.current = null;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}
@@ -677,9 +751,21 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket, entryCost = 200
           title={modalTitle}
           subtitle={onlineSubtitle}
           accentColor="#10b981"
-          onPlayAgain={isOnline ? () => { setOnlineRoom(null); setPhase('ONLINE_LOBBY'); } : startGame}
+          onPlayAgain={
+            isOnline
+              ? () => {
+                  prevStatusRef.current = null;
+                  setOnlineRoom(null);
+                  setPhase('ONLINE_LOBBY');
+                }
+              : startGame
+          }
           secondaryLabel="CHANGE MODE"
-          onSecondary={() => { setOnlineRoom(null); setPhase('SETUP'); }}
+          onSecondary={() => {
+            prevStatusRef.current = null;
+            setOnlineRoom(null);
+            setPhase('SETUP');
+          }}
         />
       )}
     </div>

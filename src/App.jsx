@@ -664,6 +664,8 @@ function LeaderboardModal({ currentUserId, onClose }) {
 function HomeHub({
   coins,
   lockState,
+  activeRooms,
+  onRefreshActiveRooms,
   onSignIn,
   onRetryProfile,
   onOpenCoinsGuide,
@@ -672,8 +674,15 @@ function HomeHub({
   const [filter, setFilter] = useState('all');
   const navigate = useNavigate();
 
+  useEffect(() => {
+    onRefreshActiveRooms?.();
+  }, [onRefreshActiveRooms]);
+
   const visibleGames =
     filter === 'all' ? GAMES : GAMES.filter((g) => g.mode === filter);
+
+  const activeRoomGames =
+    lockState === 'ready' ? GAMES.filter((g) => Boolean(activeRooms?.[g.id])) : [];
 
   const handlePlay = (game) => {
     if (lockState === 'signed_out') {
@@ -685,7 +694,7 @@ function HomeHub({
       return;
     }
     if (lockState !== 'ready') return;
-    if (coins < game.cost) return;
+    if (!activeRooms?.[game.id] && coins < game.cost) return;
 
     navigate(`/${game.id}`);
   };
@@ -711,6 +720,58 @@ function HomeHub({
           </div>
         )}
       </header>
+
+      {activeRoomGames.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            width: '100%',
+            maxWidth: '640px',
+            margin: '0 auto 18px',
+          }}
+        >
+          {activeRoomGames.map((g) => {
+            const room = activeRooms[g.id];
+            const isLive = room.status === 'playing';
+            return (
+              <div
+                key={room.code}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  background: '#0b1021',
+                  border: '3px solid #22d3ee',
+                  padding: '12px 16px',
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: 'var(--font-pixel)',
+                    fontSize: '9px',
+                    lineHeight: 1.5,
+                    color: '#22d3ee',
+                  }}
+                >
+                  {g.icon} {isLive ? `LIVE ${g.title} MATCH` : `WAITING ${g.title} ROOM`} ({room.code})
+                </div>
+                <button
+                  type="button"
+                  className="pixel-tab pixel-tab-sm"
+                  style={{ borderColor: '#facc15', color: '#facc15' }}
+                  onClick={() => navigate(`/${g.id}`)}
+                >
+                  {isLive ? 'REJOIN MATCH' : 'OPEN ROOM'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="filter-bar">
         <button
@@ -754,11 +815,16 @@ function HomeHub({
 
       <section className="games-grid">
         {visibleGames.map((game) => {
+          const activeRoom = lockState === 'ready' ? activeRooms?.[game.id] : null;
           const canAfford = coins >= game.cost;
-          let btnLabel = canAfford
-            ? `PLAY \u2022 \u{1FA99} ${game.cost}`
-            : `NEED ${game.cost} COINS`;
-          let btnDisabled = !canAfford;
+          let btnLabel = activeRoom
+            ? activeRoom.status === 'playing'
+              ? 'REJOIN MATCH'
+              : 'OPEN ROOM'
+            : canAfford
+              ? `PLAY \u2022 \u{1FA99} ${game.cost}`
+              : `NEED ${game.cost} COINS`;
+          let btnDisabled = !activeRoom && !canAfford;
 
           if (lockState === 'signed_out') {
             btnLabel = '\u{1F512} SIGN IN TO PLAY';
@@ -806,6 +872,11 @@ function GameShell({
   game,
   coins,
   isCloudMode,
+  currentUserId,
+  activeRoom,
+  activeRoomsLoaded,
+  onActiveRoomChange,
+  onSyncWallet,
   onStartCloudGame,
   onFinishCloudGame,
   onSpendLocalCoins,
@@ -827,6 +898,11 @@ function GameShell({
   const pendingTicketRef = useRef(null);
   const hasSettledMatchRef = useRef(false);
 
+  const handleRoomChange = useCallback(
+    (room) => onActiveRoomChange?.(game.id, room),
+    [onActiveRoomChange, game.id]
+  );
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -835,10 +911,10 @@ function GameShell({
   }, []);
 
   useEffect(() => {
-    if (!entered && lockState === 'ready' && coins >= game.cost) {
+    if (!entered && lockState === 'ready' && (coins >= game.cost || Boolean(activeRoom))) {
       setEntered(true);
     }
-  }, [entered, lockState, coins, game.cost]);
+  }, [entered, lockState, coins, game.cost, activeRoom]);
 
   useEffect(() => {
     if (!entryError) return;
@@ -971,15 +1047,23 @@ function GameShell({
     canAfford: coins >= game.cost,
   };
 
+  const onlineProps = {
+    ...gameProps,
+    currentUserId,
+    initialRoom: activeRoom,
+    onActiveRoomChange: handleRoomChange,
+    onSyncWallet,
+  };
+
   const renderGame = () => {
     if (game.id === 'snake') return <SnakeGame key={gameKey} {...gameProps} />;
     if (game.id === '2048') return <Game2048 key={gameKey} {...gameProps} />;
     if (game.id === 'minesweeper') return <MinesweeperGame key={gameKey} {...gameProps} />;
     if (game.id === 'sudoku') return <SudokuGame key={gameKey} {...gameProps} />;
     if (game.id === 'solitaire') return <SolitaireGame key={gameKey} {...gameProps} />;
-    if (game.id === 'ludo') return <LudoGame key={gameKey} {...gameProps} />;
-    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame key={gameKey} {...gameProps} />;
-    if (game.id === 'chess') return <ChessGame key={gameKey} {...gameProps} />;
+    if (game.id === 'ludo') return <LudoGame key={gameKey} {...onlineProps} />;
+    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame key={gameKey} {...onlineProps} />;
+    if (game.id === 'chess') return <ChessGame key={gameKey} {...onlineProps} />;
     return null;
   };
 
@@ -1122,7 +1206,8 @@ function GameShell({
     </div>
   );
 
-  const showGame = entered || (lockState === 'ready' && coins >= game.cost);
+  const waitingForRoomCheck = isCloudMode && game.mode === 'multi' && !activeRoomsLoaded;
+  const showGame = entered || Boolean(activeRoom) || (lockState === 'ready' && coins >= game.cost);
 
   return (
     <div className="game-page">
@@ -1182,9 +1267,25 @@ function GameShell({
           ? renderLockCard()
           : ticketErrorMsg
             ? renderTicketErrorCard()
-            : !showGame
-              ? renderInsufficientCoinsCard()
-              : renderGame()}
+            : waitingForRoomCheck
+              ? (
+                  <div className="lock-card" style={{ borderColor: '#22d3ee' }}>
+                    <div style={{ fontSize: '42px', marginBottom: '12px' }}>{game.icon}</div>
+                    <h2
+                      style={{
+                        fontFamily: 'var(--font-pixel)',
+                        fontSize: 'clamp(12px, 2.8vw, 15px)',
+                        lineHeight: 1.4,
+                        color: '#22d3ee',
+                      }}
+                    >
+                      CHECKING ACTIVE MATCH...
+                    </h2>
+                  </div>
+                )
+              : !showGame
+                ? renderInsufficientCoinsCard()
+                : renderGame()}
       </div>
 
       {showHelp && (
@@ -1221,6 +1322,8 @@ export default function App() {
   const [showCoinsGuide, setShowCoinsGuide] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [activeRooms, setActiveRooms] = useState({});
+  const [activeRoomsLoaded, setActiveRoomsLoaded] = useState(false);
   const lastRefillSyncRef = useRef(0);
 
   const localWallet = useCoinWallet();
@@ -1247,6 +1350,61 @@ export default function App() {
 
   const isCloudMode = Boolean(cloudConfigured && user && profile);
 
+  const refreshActiveRooms = useCallback(async () => {
+    if (!supabase || !isCloudMode || !user?.id) {
+      setActiveRooms({});
+      setActiveRoomsLoaded(true);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('game_rooms')
+      .select('*')
+      .in('status', ['waiting', 'playing'])
+      .contains('players', [{ id: user.id }])
+      .order('updated_at', { ascending: false })
+      .limit(10);
+
+    if (!error && Array.isArray(data)) {
+      const byGame = {};
+      for (const room of data) {
+        const existing = byGame[room.game_id];
+        if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
+          byGame[room.game_id] = room;
+        }
+      }
+      setActiveRooms(byGame);
+    }
+    setActiveRoomsLoaded(true);
+  }, [isCloudMode, user?.id]);
+
+  const handleActiveRoomChange = useCallback((gameId, room) => {
+    setActiveRooms((prev) => {
+      const next = { ...prev };
+      if (room && (room.status === 'waiting' || room.status === 'playing')) {
+        next[gameId] = room;
+      } else {
+        delete next[gameId];
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!cloudConfigured) {
+      setActiveRooms({});
+      setActiveRoomsLoaded(true);
+      return;
+    }
+    if (!isCloudMode || !user?.id) {
+      setActiveRooms({});
+      setActiveRoomsLoaded(false);
+      return;
+    }
+    setActiveRoomsLoaded(false);
+    refreshActiveRooms();
+  }, [cloudConfigured, isCloudMode, user?.id, refreshActiveRooms]);
+
   useEffect(() => {
     if (!isCloudMode) return undefined;
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -1255,18 +1413,22 @@ export default function App() {
 
   useEffect(() => {
     if (!isCloudMode) return undefined;
+    const onRefresh = () => {
+      syncCloudWallet();
+      refreshActiveRooms();
+    };
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        syncCloudWallet();
+        onRefresh();
       }
     };
-    window.addEventListener('focus', syncCloudWallet);
+    window.addEventListener('focus', onRefresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      window.removeEventListener('focus', syncCloudWallet);
+      window.removeEventListener('focus', onRefresh);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [isCloudMode, syncCloudWallet]);
+  }, [isCloudMode, syncCloudWallet, refreshActiveRooms]);
 
   const estimatedServerNow = nowMs + clockOffsetMs;
   const parsedLastRefill = profile?.last_refill_at
@@ -1484,6 +1646,8 @@ export default function App() {
             <HomeHub
               coins={coins}
               lockState={lockState}
+              activeRooms={activeRooms}
+              onRefreshActiveRooms={refreshActiveRooms}
               onSignIn={signInWithGoogle}
               onRetryProfile={retryProfileLoad}
               onOpenCoinsGuide={() => setShowCoinsGuide(true)}
@@ -1501,6 +1665,11 @@ export default function App() {
                 game={game}
                 coins={coins}
                 isCloudMode={isCloudMode}
+                currentUserId={user?.id ?? null}
+                activeRoom={activeRooms[game.id] || null}
+                activeRoomsLoaded={activeRoomsLoaded}
+                onActiveRoomChange={handleActiveRoomChange}
+                onSyncWallet={syncCloudWallet}
                 onStartCloudGame={startGameSession}
                 onFinishCloudGame={finishGameSession}
                 onSpendLocalCoins={localWallet.spendCoins}

@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
@@ -64,9 +64,26 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
   );
 }
 
-export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 }) {
-  const [phase, setPhase] = useState('SETUP'); // SETUP | ONLINE_LOBBY | PLAYING | OVER
-  const [mode, setMode] = useState('local'); // 'local' | 'online'
+export default function LudoGame({
+  onMatchEnd,
+  onConsumeTicket,
+  entryCost = 200,
+  currentUserId: propUserId = null,
+  initialRoom = null,
+  onActiveRoomChange,
+  onSyncWallet,
+}) {
+  const hasInitialOnline =
+    initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+
+  const [phase, setPhase] = useState(() =>
+    hasInitialOnline
+      ? initialRoom.status === 'playing'
+        ? 'PLAYING'
+        : 'ONLINE_LOBBY'
+      : 'SETUP'
+  ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
+  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'local')); // 'local' | 'online'
   const [playerCount, setPlayerCount] = useState(2);
   const [configs, setConfigs] = useState(() =>
     PLAYER_SLOTS.map((slot) => ({
@@ -87,12 +104,18 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
   const [eventBanner, setEventBanner] = useState('');
 
   // Online multiplayer state
-  const [currentUserId, setCurrentUserId] = useState(null);
-  const [onlineRoom, setOnlineRoom] = useState(null);
+  const [fetchedUserId, setFetchedUserId] = useState(null);
+  const currentUserId = propUserId ?? fetchedUserId;
+  const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
 
   const timersRef = useRef([]);
+  const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
+  const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const onActiveRoomChangeRef = useRef(onActiveRoomChange);
+  const onSyncWalletRef = useRef(onSyncWallet);
+
   const clearTimers = () => {
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current = [];
@@ -101,11 +124,57 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
   useEffect(() => () => clearTimers(), []);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+    onActiveRoomChangeRef.current = onActiveRoomChange;
+  }, [onActiveRoomChange]);
+
+  useEffect(() => {
+    onSyncWalletRef.current = onSyncWallet;
+  }, [onSyncWallet]);
+
+  useEffect(() => {
+    if (propUserId || !isSupabaseConfigured || !supabase) return;
     supabase.auth.getUser().then(({ data }) => {
-      setCurrentUserId(data?.user?.id ?? null);
+      setFetchedUserId(data?.user?.id ?? null);
     });
+  }, [propUserId]);
+
+  const applyOnlineRoom = useCallback((updated) => {
+    if (!updated) {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      return;
+    }
+
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = updated.status;
+
+    setOnlineRoom(updated);
+    onActiveRoomChangeRef.current?.(updated);
+
+    if (updated.status === 'playing') {
+      setMode('online');
+      setPhase('PLAYING');
+      if (prev !== 'playing') onSyncWalletRef.current?.();
+    } else if (updated.status === 'finished') {
+      setMode('online');
+      setPhase('OVER');
+      if (prev !== 'finished') onSyncWalletRef.current?.();
+    } else if (updated.status === 'cancelled') {
+      prevStatusRef.current = null;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+    }
   }, []);
+
+  useEffect(() => {
+    if (didAutoRejoinRef.current) return;
+    if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
+      didAutoRejoinRef.current = true;
+      applyOnlineRoom(initialRoom);
+    }
+  }, [initialRoom, applyOnlineRoom]);
 
   const callLudoServer = useCallback(
     async (payload) => {
@@ -123,9 +192,22 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
     [playerCount]
   );
 
+  // Subscribe to active online room updates (and sync once on connect)
   useEffect(() => {
     const roomCode = onlineRoom?.code;
     if (!supabase || !roomCode) return undefined;
+
+    let cancelled = false;
+    const syncLatestRoom = async () => {
+      const { data } = await supabase
+        .from('game_rooms')
+        .select('*')
+        .eq('code', roomCode)
+        .maybeSingle();
+      if (!cancelled && data) {
+        applyOnlineRoom(data);
+      }
+    };
 
     const channel = supabase
       .channel(`ludo-room-${roomCode}`)
@@ -138,25 +220,20 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
           filter: `code=eq.${roomCode}`,
         },
         (payload) => {
-          const updated = payload.new;
-          if (!updated) return;
-          setOnlineRoom(updated);
-          if (updated.status === 'playing') {
-            setPhase('PLAYING');
-          } else if (updated.status === 'finished') {
-            setPhase('OVER');
-          } else if (updated.status === 'cancelled') {
-            setOnlineRoom(null);
-            setPhase('ONLINE_LOBBY');
-          }
+          if (payload.new) applyOnlineRoom(payload.new);
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          syncLatestRoom();
+        }
+      });
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [onlineRoom?.code]);
+  }, [onlineRoom?.code, applyOnlineRoom]);
 
   const activeSlots =
     playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
@@ -277,7 +354,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
         setOnlineError('Could not roll dice. Please retry.');
         return;
       }
-      setOnlineRoom(res.room);
+      applyOnlineRoom(res.room);
       return;
     }
 
@@ -317,6 +394,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
     activeDice,
     onlineBusy,
     callLudoServer,
+    applyOnlineRoom,
     rolling,
     animating,
     dice,
@@ -340,8 +418,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
       setOnlineError('Move rejected by server.');
       return;
     }
-    setOnlineRoom(res.room);
-    if (res.room.status === 'finished') setPhase('OVER');
+    applyOnlineRoom(res.room);
   };
 
   useEffect(() => {
@@ -364,12 +441,10 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
         accentColor="#3b82f6"
         currentUserId={currentUserId}
         activeRoom={onlineRoom}
-        onRoomChange={(room) => {
-          setOnlineRoom(room);
-          if (room?.status === 'playing') setPhase('PLAYING');
-        }}
+        onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callLudoServer}
         onBack={() => {
+          prevStatusRef.current = null;
           setOnlineRoom(null);
           setPhase('SETUP');
         }}
@@ -697,6 +772,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
           onPlayAgain={
             isOnline
               ? () => {
+                  prevStatusRef.current = null;
                   setOnlineRoom(null);
                   setPhase('ONLINE_LOBBY');
                 }
@@ -704,6 +780,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket, entryCost = 200 
           }
           secondaryLabel="CHANGE SETUP"
           onSecondary={() => {
+            prevStatusRef.current = null;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}

@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 
 export default function OnlineLobby({
@@ -346,11 +346,11 @@ export default function OnlineLobby({
                   <button
                     type="button"
                     className="pixel-tab pixel-tab-sm"
-                    disabled={busy || isMine}
+                    disabled={busy}
                     style={{ borderColor: accentColor, color: accentColor }}
                     onClick={() => handleJoin(room.code)}
                   >
-                    {isMine ? 'YOUR ROOM' : 'JOIN'}
+                    {isMine ? 'REJOIN' : 'JOIN'}
                   </button>
                 </div>
               );
@@ -378,7 +378,7 @@ export default function OnlineLobby({
       )}
 
       <button type="button" className="pixel-tab" onClick={onBack}>
-        {'\u2190'} BACK TO CHESS MODES
+        {'\u2190'} BACK TO {gameTitle} MODES
       </button>
     </div>
   );
