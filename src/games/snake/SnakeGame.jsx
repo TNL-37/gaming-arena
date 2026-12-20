@@ -1,37 +1,28 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
+import {
+  GRID_SIZE,
+  CELL_SIZE,
+  BOARD_PX,
+  INITIAL_SNAKE,
+  isOppositeDirection,
+  getSpeedForScore,
+  spawnFood,
+  stepSnake,
+} from './snakeEngine';
 
-const GRID_SIZE = 20;
-const CELL_SIZE = 20;
-const BOARD_PX = GRID_SIZE * CELL_SIZE;
-const INITIAL_SPEED = 130;
 const HIGH_SCORE_KEY = 'gaming_arena_snake_highscore';
-
-const INITIAL_SNAKE = [
-  { x: 10, y: 10 },
-  { x: 9, y: 10 },
-  { x: 8, y: 10 },
-];
-
-function spawnFood(snake) {
-  while (true) {
-    const pos = {
-      x: Math.floor(Math.random() * GRID_SIZE),
-      y: Math.floor(Math.random() * GRID_SIZE),
-    };
-    const onSnake = snake.some((seg) => seg.x === pos.x && seg.y === pos.y);
-    if (!onSnake) return pos;
-  }
-}
 
 export default function SnakeGame() {
   const canvasRef = useRef(null);
   const dirRef = useRef({ x: 1, y: 0 });
   const nextDirRef = useRef({ x: 1, y: 0 });
 
-  const [snake, setSnake] = useState(INITIAL_SNAKE);
-  const [food, setFood] = useState(() => spawnFood(INITIAL_SNAKE));
-  const [score, setScore] = useState(0);
+  const [game, setGame] = useState(() => ({
+    snake: INITIAL_SNAKE,
+    food: spawnFood(INITIAL_SNAKE),
+    score: 0,
+  }));
   const [highScore, setHighScore] = useState(() => {
     return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
   });
@@ -41,17 +32,19 @@ export default function SnakeGame() {
   const resetGame = useCallback(() => {
     dirRef.current = { x: 1, y: 0 };
     nextDirRef.current = { x: 1, y: 0 };
-    setSnake(INITIAL_SNAKE);
-    setFood(spawnFood(INITIAL_SNAKE));
-    setScore(0);
+    setGame({
+      snake: INITIAL_SNAKE,
+      food: spawnFood(INITIAL_SNAKE),
+      score: 0,
+    });
     setIsNewBest(false);
     setStatus('PLAYING');
   }, []);
 
   const changeDirection = useCallback((nx, ny) => {
-    const cur = dirRef.current;
-    if (cur.x + nx === 0 && cur.y + ny === 0) return;
-    nextDirRef.current = { x: nx, y: ny };
+    const candidate = { x: nx, y: ny };
+    if (isOppositeDirection(dirRef.current, candidate)) return;
+    nextDirRef.current = candidate;
     setStatus((prev) => (prev === 'READY' ? 'PLAYING' : prev));
   }, []);
 
@@ -77,54 +70,32 @@ export default function SnakeGame() {
   useEffect(() => {
     if (status !== 'PLAYING') return;
 
-    const speed = Math.max(65, INITIAL_SPEED - Math.floor(score / 50) * 8);
+    const speed = getSpeedForScore(game.score);
     const interval = setInterval(() => {
-      setSnake((prevSnake) => {
-        const dir = nextDirRef.current;
-        dirRef.current = dir;
-        const head = {
-          x: prevSnake[0].x + dir.x,
-          y: prevSnake[0].y + dir.y,
+      const dir = nextDirRef.current;
+      dirRef.current = dir;
+
+      setGame((prev) => {
+        const result = stepSnake(prev, dir);
+        if (result.gameOver) {
+          setStatus('OVER');
+          return prev;
+        }
+        if (result.ateFood && result.score > highScore) {
+          setHighScore(result.score);
+          setIsNewBest(true);
+          localStorage.setItem(HIGH_SCORE_KEY, String(result.score));
+        }
+        return {
+          snake: result.snake,
+          food: result.food,
+          score: result.score,
         };
-
-        if (
-          head.x < 0 ||
-          head.x >= GRID_SIZE ||
-          head.y < 0 ||
-          head.y >= GRID_SIZE
-        ) {
-          setStatus('OVER');
-          return prevSnake;
-        }
-
-        if (prevSnake.some((seg) => seg.x === head.x && seg.y === head.y)) {
-          setStatus('OVER');
-          return prevSnake;
-        }
-
-        const nextSnake = [head, ...prevSnake];
-
-        if (head.x === food.x && head.y === food.y) {
-          setScore((s) => {
-            const updated = s + 10;
-            if (updated > highScore) {
-              setHighScore(updated);
-              setIsNewBest(true);
-              localStorage.setItem(HIGH_SCORE_KEY, String(updated));
-            }
-            return updated;
-          });
-          setFood(spawnFood(nextSnake));
-        } else {
-          nextSnake.pop();
-        }
-
-        return nextSnake;
       });
     }, speed);
 
     return () => clearInterval(interval);
-  }, [status, food, score, highScore]);
+  }, [status, game.score, highScore]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -147,15 +118,17 @@ export default function SnakeGame() {
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#f43f5e';
-    ctx.fillRect(
-      food.x * CELL_SIZE + 2,
-      food.y * CELL_SIZE + 2,
-      CELL_SIZE - 4,
-      CELL_SIZE - 4
-    );
+    if (game.food) {
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillRect(
+        game.food.x * CELL_SIZE + 2,
+        game.food.y * CELL_SIZE + 2,
+        CELL_SIZE - 4,
+        CELL_SIZE - 4
+      );
+    }
 
-    snake.forEach((seg, idx) => {
+    game.snake.forEach((seg, idx) => {
       ctx.fillStyle = idx === 0 ? '#facc15' : '#22c55e';
       ctx.fillRect(
         seg.x * CELL_SIZE + 1,
@@ -164,7 +137,7 @@ export default function SnakeGame() {
         CELL_SIZE - 2
       );
     });
-  }, [snake, food]);
+  }, [game]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
@@ -178,7 +151,7 @@ export default function SnakeGame() {
           fontSize: '11px',
         }}
       >
-        <span style={{ color: '#facc15' }}>SCORE: {score}</span>
+        <span style={{ color: '#facc15' }}>SCORE: {game.score}</span>
         <span style={{ color: '#22d3ee' }}>BEST: {highScore}</span>
       </div>
 
@@ -250,7 +223,7 @@ export default function SnakeGame() {
         <ResultModal
           type={isNewBest ? 'win' : 'lose'}
           title={isNewBest ? 'NEW HIGH SCORE!' : 'GAME OVER'}
-          subtitle={`SCORE: ${score} • BEST: ${highScore}`}
+          subtitle={`SCORE: ${game.score} • BEST: ${highScore}`}
           accentColor="#facc15"
           onPlayAgain={resetGame}
         />

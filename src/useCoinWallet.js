@@ -3,18 +3,17 @@ import {
   WALLET_STORAGE_KEY,
   MAX_COINS,
   createDefaultWallet,
+  parseAndValidateWallet,
   syncWallet,
   spendFromWallet,
   formatNextRefillText,
 } from './walletEngine';
 
-function loadWallet() {
+function loadWallet(now = Date.now()) {
   try {
-    const raw = localStorage.getItem(WALLET_STORAGE_KEY);
-    if (!raw) return createDefaultWallet();
-    return JSON.parse(raw);
+    return parseAndValidateWallet(localStorage.getItem(WALLET_STORAGE_KEY), now);
   } catch {
-    return createDefaultWallet();
+    return createDefaultWallet(now);
   }
 }
 
@@ -28,7 +27,8 @@ function saveWallet(wallet) {
 
 export function useCoinWallet() {
   const [wallet, setWallet] = useState(() => {
-    const synced = syncWallet(loadWallet());
+    const now = Date.now();
+    const synced = syncWallet(loadWallet(now), now);
     saveWallet(synced);
     return synced;
   });
@@ -53,7 +53,7 @@ export function useCoinWallet() {
 
   const spendCoins = useCallback((amount) => {
     const current = Date.now();
-    const { ok, wallet: nextWallet } = spendFromWallet(loadWallet(), amount, current);
+    const { ok, wallet: nextWallet } = spendFromWallet(loadWallet(current), amount, current);
     saveWallet(nextWallet);
     setWallet(nextWallet);
     setNow(current);

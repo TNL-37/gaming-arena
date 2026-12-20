@@ -1,33 +1,70 @@
 import { useState, useEffect, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
-import { DIFFICULTIES, MAX_HINTS, generatePuzzle } from './sudokuEngine';
+import {
+  DIFFICULTIES,
+  MAX_HINTS,
+  getTodayDateKey,
+  generatePuzzle,
+  generateDailyPuzzle,
+} from './sudokuEngine';
+
+const DAILY_STREAK_KEY = 'gaming_arena_daily_sudoku_v1';
+
+function loadDailyMeta() {
+  try {
+    const raw = localStorage.getItem(DAILY_STREAK_KEY);
+    if (!raw) return { streak: 0, lastCompleted: null };
+    const parsed = JSON.parse(raw);
+    return {
+      streak: Number(parsed?.streak) || 0,
+      lastCompleted: typeof parsed?.lastCompleted === 'string' ? parsed.lastCompleted : null,
+    };
+  } catch {
+    return { streak: 0, lastCompleted: null };
+  }
+}
+
+function recordDailyWin(todayKey) {
+  const meta = loadDailyMeta();
+  if (meta.lastCompleted === todayKey) return meta;
+
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const yesterdayKey = getTodayDateKey(yesterday);
+
+  const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
+  const updated = { streak: nextStreak, lastCompleted: todayKey };
+  try {
+    localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage errors
+  }
+  return updated;
+}
 
 export default function SudokuGame() {
-  const [difficulty, setDifficulty] = useState('EASY');
-  const [puzzleData, setPuzzleData] = useState(() =>
-    generatePuzzle(DIFFICULTIES.EASY)
-  );
-  const [board, setBoard] = useState(() =>
-    puzzleData.puzzle.map((r) => [...r])
-  );
+  const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
+  const [puzzleData, setPuzzleData] = useState(() => generatePuzzle(DIFFICULTIES.EASY));
+  const [board, setBoard] = useState(() => puzzleData.puzzle.map((r) => [...r]));
   const [selected, setSelected] = useState(null);
   const [mistakes, setMistakes] = useState(0);
   const [hintsLeft, setHintsLeft] = useState(MAX_HINTS);
   const [won, setWon] = useState(false);
+  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
 
-  const startNewGame = useCallback(
-    (diffKey = difficulty) => {
-      const data = generatePuzzle(DIFFICULTIES[diffKey]);
-      setDifficulty(diffKey);
-      setPuzzleData(data);
-      setBoard(data.puzzle.map((r) => [...r]));
-      setSelected(null);
-      setMistakes(0);
-      setHintsLeft(MAX_HINTS);
-      setWon(false);
-    },
-    [difficulty]
-  );
+  const startNewGame = useCallback((nextMode = mode) => {
+    const data =
+      nextMode === 'DAILY'
+        ? generateDailyPuzzle(getTodayDateKey())
+        : generatePuzzle(DIFFICULTIES[nextMode]);
+    setMode(nextMode);
+    setPuzzleData(data);
+    setBoard(data.puzzle.map((r) => [...r]));
+    setSelected(null);
+    setMistakes(0);
+    setHintsLeft(MAX_HINTS);
+    setWon(false);
+  }, [mode]);
 
   const placeNumber = useCallback(
     (num) => {
@@ -46,9 +83,14 @@ export default function SudokuGame() {
       const isComplete = next.every((row, ri) =>
         row.every((val, ci) => val === puzzleData.solution[ri][ci])
       );
-      if (isComplete) setWon(true);
+      if (isComplete) {
+        setWon(true);
+        if (mode === 'DAILY') {
+          setDailyMeta(recordDailyWin(getTodayDateKey()));
+        }
+      }
     },
-    [selected, won, puzzleData, board]
+    [selected, won, puzzleData, board, mode]
   );
 
   const handleHint = () => {
@@ -77,13 +119,13 @@ export default function SudokuGame() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-        {Object.keys(DIFFICULTIES).map((key) => (
+        {['EASY', 'MEDIUM', 'HARD', 'DAILY'].map((key) => (
           <button
             key={key}
-            className={`pixel-tab ${difficulty === key ? 'active' : ''}`}
+            className={`pixel-tab ${mode === key ? 'active' : ''}`}
             onClick={() => startNewGame(key)}
           >
-            {key}
+            {key === 'DAILY' ? `★ DAILY (${dailyMeta.streak}🔥)` : key}
           </button>
         ))}
       </div>
@@ -99,7 +141,9 @@ export default function SudokuGame() {
           gap: '8px',
         }}
       >
-        <span style={{ color: '#a855f7' }}>MODE: {difficulty}</span>
+        <span style={{ color: '#a855f7' }}>
+          {mode === 'DAILY' ? `DAILY ${getTodayDateKey()}` : `MODE: ${mode}`}
+        </span>
         <span style={{ color: '#facc15' }}>HINTS: {hintsLeft}/{MAX_HINTS}</span>
         <span style={{ color: '#f43f5e' }}>ERR: {mistakes}</span>
       </div>
@@ -185,10 +229,14 @@ export default function SudokuGame() {
       {won && (
         <ResultModal
           type="win"
-          title="PUZZLE SOLVED!"
-          subtitle={`MODE: ${difficulty} • MISTAKES: ${mistakes}`}
+          title={mode === 'DAILY' ? 'DAILY CHALLENGE CLEARED!' : 'PUZZLE SOLVED!'}
+          subtitle={
+            mode === 'DAILY'
+              ? `STREAK: ${dailyMeta.streak} DAY${dailyMeta.streak === 1 ? '' : 'S'} • MISTAKES: ${mistakes}`
+              : `MODE: ${mode} • MISTAKES: ${mistakes}`
+          }
           accentColor="#a855f7"
-          onPlayAgain={() => startNewGame(difficulty)}
+          onPlayAgain={() => startNewGame(mode)}
         />
       )}
     </div>

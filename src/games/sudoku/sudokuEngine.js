@@ -6,6 +6,29 @@ export const DIFFICULTIES = {
 
 export const MAX_HINTS = 3;
 
+// Deterministic Mulberry32 PRNG for date-seeded Daily Challenges
+export function createSeededRng(seedStr) {
+  let h = 1779033703 ^ seedStr.length;
+  for (let i = 0; i < seedStr.length; i++) {
+    h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let state = h >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getTodayDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function isValidPlacement(board, r, c, num) {
   for (let i = 0; i < 9; i++) {
     if (board[r][i] === num || board[i][c] === num) return false;
@@ -20,23 +43,23 @@ export function isValidPlacement(board, r, c, num) {
   return true;
 }
 
-function shuffle(arr) {
+function shuffle(arr, rng = Math.random) {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
 }
 
-export function solveBoard(board) {
+export function solveBoard(board, rng = Math.random) {
   for (let r = 0; r < 9; r++) {
     for (let c = 0; c < 9; c++) {
       if (board[r][c] === 0) {
-        for (const num of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])) {
+        for (const num of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9], rng)) {
           if (isValidPlacement(board, r, c, num)) {
             board[r][c] = num;
-            if (solveBoard(board)) return true;
+            if (solveBoard(board, rng)) return true;
             board[r][c] = 0;
           }
         }
@@ -94,12 +117,12 @@ export function countSolutions(board, limit = 2) {
   return count;
 }
 
-export function generatePuzzle(targetRemove) {
+export function generatePuzzle(targetRemove, rng = Math.random) {
   const solution = Array.from({ length: 9 }, () => Array(9).fill(0));
-  solveBoard(solution);
+  solveBoard(solution, rng);
 
   const puzzle = solution.map((row) => [...row]);
-  const cells = shuffle(Array.from({ length: 81 }, (_, i) => i));
+  const cells = shuffle(Array.from({ length: 81 }, (_, i) => i), rng);
 
   let removed = 0;
   for (const idx of cells) {
@@ -118,4 +141,12 @@ export function generatePuzzle(targetRemove) {
   }
 
   return { puzzle, solution };
+}
+
+export function generateDailyPuzzle(dateKey = getTodayDateKey()) {
+  const rng = createSeededRng(`gaming-arena-daily-${dateKey}`);
+  return {
+    dateKey,
+    ...generatePuzzle(DIFFICULTIES.MEDIUM, rng),
+  };
 }
