@@ -4,7 +4,7 @@ const RANK_LABELS = ['1ST', '2ND', '3RD', '4TH'];
 const RANK_COLORS = ['#facc15', '#cbd5e1', '#fb923c', '#94a3b8'];
 
 export default function ResultModal({
-  type = 'win', // 'win' | 'lose' | 'multi'
+  type = 'win', // 'win' | 'lose' | 'multi' | 'draw'
   title,
   subtitle,
   rankings = [], // [{ name, color, detail, isBot }] sorted 1st -> 4th
@@ -14,7 +14,8 @@ export default function ResultModal({
   onSecondary,
 }) {
   const isWin = type === 'win' || type === 'multi';
-  const borderColor = type === 'lose' ? '#f43f5e' : accentColor;
+  const isDraw = type === 'draw';
+  const borderColor = type === 'lose' ? '#f43f5e' : isDraw ? '#94a3b8' : accentColor;
 
   return (
     <div
@@ -25,9 +26,9 @@ export default function ResultModal({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '20px',
+        padding: 'clamp(12px, 3vw, 20px)',
         zIndex: 1200,
-        overflow: 'hidden',
+        overflowY: 'auto',
       }}
     >
       <style>{`
@@ -55,44 +56,59 @@ export default function ResultModal({
       `}</style>
 
       {/* Pixel Confetti for Wins & Multiplayer Podium */}
-      {isWin &&
-        Array.from({ length: 28 }).map((_, i) => (
-          <span
-            key={i}
-            style={{
-              position: 'fixed',
-              top: '-20px',
-              left: `${(i * 3.7) % 100}%`,
-              width: i % 2 === 0 ? '10px' : '8px',
-              height: i % 2 === 0 ? '10px' : '14px',
-              background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-              pointerEvents: 'none',
-              animation: `confettiFall ${2.2 + (i % 5) * 0.45}s linear ${(i % 7) * 0.18}s infinite`,
-            }}
-          />
-        ))}
+      {isWin && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            zIndex: 0,
+          }}
+        >
+          {Array.from({ length: 28 }).map((_, i) => (
+            <span
+              key={i}
+              style={{
+                position: 'absolute',
+                top: '-20px',
+                left: `${(i * 3.7) % 100}%`,
+                width: i % 2 === 0 ? '10px' : '8px',
+                height: i % 2 === 0 ? '10px' : '14px',
+                background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+                animation: `confettiFall ${2.2 + (i % 5) * 0.45}s linear ${(i % 7) * 0.18}s infinite`,
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Modal Box */}
       <div
         style={{
           position: 'relative',
+          zIndex: 1,
           background: '#131b36',
           border: `4px solid ${borderColor}`,
           boxShadow: `0 12px 0 rgba(0,0,0,0.7), 0 0 28px ${borderColor}55`,
           maxWidth: '460px',
           width: '100%',
-          padding: '32px 24px 26px',
+          maxHeight: '90vh',
+          maxHeight: '90dvh',
+          overflowY: 'auto',
+          padding: 'clamp(22px, 4vw, 32px) clamp(14px, 3vw, 24px) clamp(18px, 4vw, 26px)',
           textAlign: 'center',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: '18px',
+          gap: '16px',
           animation: type === 'lose' ? 'arenaShake 0.45s ease' : 'arenaPopIn 0.35s ease',
         }}
       >
         {/* Single-Player Avatar with Crown on Win */}
         {type !== 'multi' && (
-          <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center', marginTop: '8px' }}>
+          <div style={{ position: 'relative', display: 'inline-flex', flexDirection: 'column', alignItems: 'center', marginTop: '6px' }}>
             {type === 'win' && (
               <span
                 style={{
@@ -102,22 +118,22 @@ export default function ResultModal({
                   animation: 'crownFloat 1.2s ease-in-out infinite',
                 }}
               >
-                👑
+                {'\u{1F451}'}
               </span>
             )}
             <div
               style={{
-                width: '68px',
-                height: '68px',
+                width: '64px',
+                height: '64px',
                 background: '#0b1021',
                 border: `4px solid ${borderColor}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '36px',
+                fontSize: '34px',
               }}
             >
-              {type === 'win' ? '🕹️' : '💀'}
+              {type === 'win' ? '\u{1F579}\uFE0F' : isDraw ? '\u{1F91D}' : '\u{1F480}'}
             </div>
           </div>
         )}
@@ -126,7 +142,7 @@ export default function ResultModal({
         <h2
           style={{
             fontFamily: 'var(--font-pixel)',
-            fontSize: '18px',
+            fontSize: 'clamp(14px, 3.8vw, 18px)',
             color: borderColor,
             lineHeight: 1.4,
           }}
@@ -135,7 +151,7 @@ export default function ResultModal({
         </h2>
 
         {subtitle && (
-          <p style={{ color: '#e2e8f0', fontSize: '22px', marginTop: '-8px' }}>
+          <p style={{ color: '#e2e8f0', fontSize: 'clamp(18px, 4vw, 22px)', marginTop: '-6px', lineHeight: 1.3 }}>
             {subtitle}
           </p>
         )}
@@ -160,61 +176,63 @@ export default function ResultModal({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '12px',
+                    flexWrap: 'wrap',
+                    gap: '8px 12px',
                     background: isFirst ? '#1d2b57' : '#0b1021',
                     border: `3px solid ${isFirst ? '#facc15' : '#263566'}`,
                     boxShadow: isFirst ? '0 0 14px rgba(250, 204, 21, 0.35)' : 'none',
-                    padding: '10px 14px',
+                    padding: '10px 12px',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                     <span
                       style={{
                         fontFamily: 'var(--font-pixel)',
-                        fontSize: '11px',
+                        fontSize: 'clamp(9px, 2.4vw, 11px)',
                         color: RANK_COLORS[idx] || '#94a3b8',
-                        minWidth: '38px',
+                        minWidth: '34px',
                         textAlign: 'left',
                       }}
                     >
                       {RANK_LABELS[idx] || `${idx + 1}TH`}
                     </span>
 
-                    {/* Player Icon with Crown on 1st Place */}
-                    <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       {isFirst && (
                         <span
                           style={{
                             position: 'absolute',
-                            top: '-18px',
-                            fontSize: '18px',
+                            top: '-16px',
+                            fontSize: '16px',
                             animation: 'crownFloat 1.2s ease-in-out infinite',
                           }}
                         >
-                          👑
+                          {'\u{1F451}'}
                         </span>
                       )}
                       <span
                         style={{
-                          width: '30px',
-                          height: '30px',
+                          width: '28px',
+                          height: '28px',
                           background: '#131b36',
                           border: `2px solid ${player.color}`,
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          fontSize: '16px',
+                          fontSize: '15px',
                         }}
                       >
-                        {player.isBot ? '🤖' : '👤'}
+                        {player.isBot ? '\u{1F916}' : '\u{1F464}'}
                       </span>
                     </div>
 
                     <span
                       style={{
                         fontFamily: 'var(--font-pixel)',
-                        fontSize: '11px',
+                        fontSize: 'clamp(9px, 2.4vw, 11px)',
                         color: player.color,
+                        overflowWrap: 'anywhere',
+                        textAlign: 'left',
                       }}
                     >
                       {player.name}
@@ -224,7 +242,7 @@ export default function ResultModal({
                   <span
                     style={{
                       fontFamily: 'var(--font-pixel)',
-                      fontSize: '10px',
+                      fontSize: 'clamp(8px, 2.2vw, 10px)',
                       color: '#e2e8f0',
                     }}
                   >
@@ -237,18 +255,24 @@ export default function ResultModal({
         )}
 
         {/* Action Buttons */}
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center', width: '100%', marginTop: '6px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center', width: '100%', marginTop: '6px' }}>
           {onPlayAgain && (
             <button
+              type="button"
               className="pixel-btn"
-              style={{ width: 'auto', minWidth: '150px', '--card-color': borderColor }}
+              style={{ width: 'auto', minWidth: '150px', '--card-color': borderColor, touchAction: 'manipulation' }}
               onClick={onPlayAgain}
             >
               PLAY AGAIN
             </button>
           )}
           {secondaryLabel && onSecondary && (
-            <button className="pixel-tab" onClick={onSecondary}>
+            <button
+              type="button"
+              className="pixel-tab"
+              style={{ touchAction: 'manipulation' }}
+              onClick={onSecondary}
+            >
               {secondaryLabel}
             </button>
           )}

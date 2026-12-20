@@ -8,6 +8,78 @@ import {
   removeSelectedFromState,
 } from './solitaireEngine';
 
+function CardFace({ card, isSelected }) {
+  if (!card.faceUp) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#1d356b',
+          border: '2px solid #3b82f6',
+          borderRadius: '4px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(10px, 3vw, 14px)',
+          color: '#60a5fa',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          pointerEvents: 'none',
+        }}
+      >
+        {'\u2605'}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '100%',
+        background: '#f8fafc',
+        color: card.color === 'red' ? '#e11d48' : '#0f172a',
+        border: isSelected ? '3px solid #facc15' : '2px solid #000',
+        boxShadow: isSelected ? '0 0 12px #facc15' : '0 2px 0 rgba(0,0,0,0.45)',
+        borderRadius: '4px',
+        padding: 'clamp(2px, 0.8vw, 6px)',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+        fontFamily: 'var(--font-pixel)',
+        fontSize: 'clamp(7px, 2.2vw, 12px)',
+        lineHeight: 1.1,
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        pointerEvents: 'none',
+      }}
+    >
+      <div style={{ whiteSpace: 'nowrap' }}>
+        {card.label}
+        {card.suit}
+      </div>
+      <div style={{ width: '100%', fontSize: 'clamp(13px, 4vw, 22px)', textAlign: 'center' }}>
+        {card.suit}
+      </div>
+    </div>
+  );
+}
+
+const slotResetStyle = {
+  width: '100%',
+  aspectRatio: '3 / 4',
+  padding: 0,
+  background: 'transparent',
+  border: 'none',
+  touchAction: 'manipulation',
+  WebkitTapHighlightColor: 'transparent',
+  cursor: 'pointer',
+  display: 'block',
+};
+
 export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
   const [game, setGame] = useState(dealGame);
   const [selected, setSelected] = useState(null);
@@ -20,7 +92,7 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
 
   const ensureTicket = useCallback(() => {
     if (!hasTicketRef.current) {
-      if (onConsumeTicket && !onConsumeTicket()) return false;
+      if (onConsumeTicket && !onConsumeTicket('default')) return false;
       hasTicketRef.current = true;
     }
     hasMadeMoveRef.current = true;
@@ -29,7 +101,7 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
 
   const resetGame = useCallback(() => {
     if (won || hasMadeMoveRef.current) {
-      if (onConsumeTicket && !onConsumeTicket()) return;
+      if (onConsumeTicket && !onConsumeTicket('default')) return;
       hasTicketRef.current = true;
     }
     hasMadeMoveRef.current = false;
@@ -110,189 +182,196 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
     setMoves((m) => m + 1);
   };
 
-  const renderCard = (card, isSelected, onClick, style = {}) => {
-    if (!card.faceUp) {
-      return (
-        <div
-          key={card.id}
-          onClick={onClick}
+  const gridStyle = {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+    gap: 'clamp(3px, 1.2vw, 10px)',
+    width: '100%',
+    maxWidth: '600px',
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '8px',
+          width: '100%',
+          maxWidth: '600px',
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(9px, 2.5vw, 11px)',
+        }}
+      >
+        <span style={{ color: '#22c55e' }}>MOVES: {moves}</span>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={resetGame}
+        >
+          NEW DEAL
+        </button>
+      </div>
+
+      {/* Top Row: Stock, Waste, Spacer, 4 Foundations aligned above tableau */}
+      <div style={gridStyle}>
+        <button
+          type="button"
+          onClick={drawFromStock}
+          aria-label="Draw from stock"
           style={{
-            width: '72px',
-            height: '96px',
-            background: '#1d356b',
-            border: '3px solid #3b82f6',
+            ...slotResetStyle,
+            background: game.stock.length > 0 ? '#1d356b' : '#0e1630',
+            border: '2px solid #22c55e',
             borderRadius: '4px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             fontFamily: 'var(--font-pixel)',
-            fontSize: '14px',
-            color: '#60a5fa',
-            userSelect: 'none',
-            ...style,
+            fontSize: 'clamp(8px, 2.4vw, 12px)',
+            color: '#22c55e',
           }}
         >
-          ★
-        </div>
-      );
-    }
-
-    return (
-      <div
-        key={card.id}
-        onClick={onClick}
-        style={{
-          width: '72px',
-          height: '96px',
-          background: '#f8fafc',
-          color: card.color === 'red' ? '#e11d48' : '#0f172a',
-          border: isSelected ? '4px solid #facc15' : '3px solid #000',
-          boxShadow: isSelected ? '0 0 12px #facc15' : '0 3px 0 rgba(0,0,0,0.45)',
-          borderRadius: '4px',
-          padding: '6px',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          fontFamily: 'var(--font-pixel)',
-          fontSize: '12px',
-          cursor: 'pointer',
-          userSelect: 'none',
-          ...style,
-        }}
-      >
-        <div>
-          {card.label}
-          {card.suit}
-        </div>
-        <div style={{ fontSize: '20px', textAlign: 'center' }}>{card.suit}</div>
-      </div>
-    );
-  };
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', maxWidth: '600px', fontFamily: 'var(--font-pixel)', fontSize: '11px' }}>
-        <span style={{ color: '#22c55e' }}>MOVES: {moves}</span>
-        <button className="pixel-tab" onClick={resetGame}>
-          NEW DEAL
+          {game.stock.length > 0 ? `${game.stock.length}` : '\u21BB'}
         </button>
-      </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', maxWidth: '600px', gap: '8px', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <div
-            onClick={drawFromStock}
+        <div
+          style={{
+            width: '100%',
+            aspectRatio: '3 / 4',
+            border: game.waste.length > 0 ? 'none' : '2px dashed #334a8a',
+            borderRadius: '4px',
+          }}
+        >
+          {game.waste.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSelected(selected?.source === 'waste' ? null : { source: 'waste' })
+              }
+              style={slotResetStyle}
+            >
+              <CardFace
+                card={game.waste[game.waste.length - 1]}
+                isSelected={selected?.source === 'waste'}
+              />
+            </button>
+          )}
+        </div>
+
+        <div aria-hidden="true" />
+
+        {game.foundations.map((pile, fIdx) => (
+          <button
+            key={fIdx}
+            type="button"
+            onClick={() => tryMoveToFoundation(fIdx)}
+            aria-label={`Foundation ${SUITS[fIdx].symbol}`}
             style={{
-              width: '72px',
-              height: '96px',
-              background: game.stock.length > 0 ? '#1d356b' : '#0e1630',
-              border: '3px solid #22c55e',
+              ...slotResetStyle,
+              border: pile.length > 0 ? 'none' : '2px dashed #22c55e',
+              borderRadius: '4px',
+              background: pile.length > 0 ? 'transparent' : '#0e1630',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontFamily: 'var(--font-pixel)',
-              fontSize: '11px',
-              color: '#22c55e',
-              cursor: 'pointer',
+              fontSize: 'clamp(14px, 4.2vw, 24px)',
+              color: SUITS[fIdx].color === 'red' ? '#f43f5e' : '#94a3b8',
             }}
           >
-            {game.stock.length > 0 ? `${game.stock.length}` : '↻'}
-          </div>
-
-          <div style={{ width: '72px', height: '96px', border: '2px dashed #334a8a' }}>
-            {game.waste.length > 0 &&
-              renderCard(
-                game.waste[game.waste.length - 1],
-                selected?.source === 'waste',
-                () => setSelected(selected?.source === 'waste' ? null : { source: 'waste' })
-              )}
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '8px' }}>
-          {game.foundations.map((pile, fIdx) => (
-            <div
-              key={fIdx}
-              onClick={() => tryMoveToFoundation(fIdx)}
-              style={{
-                width: '72px',
-                height: '96px',
-                border: '3px dashed #22c55e',
-                background: '#0e1630',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '24px',
-                color: SUITS[fIdx].color === 'red' ? '#f43f5e' : '#94a3b8',
-                cursor: 'pointer',
-              }}
-            >
-              {pile.length > 0
-                ? renderCard(pile[pile.length - 1], false, () => tryMoveToFoundation(fIdx))
-                : SUITS[fIdx].symbol}
-            </div>
-          ))}
-        </div>
+            {pile.length > 0 ? (
+              <CardFace card={pile[pile.length - 1]} isSelected={false} />
+            ) : (
+              SUITS[fIdx].symbol
+            )}
+          </button>
+        ))}
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(7, 72px)',
-          gap: '10px',
-          overflowX: 'auto',
-          maxWidth: '100%',
-          paddingBottom: '120px',
-        }}
-      >
-        {game.tableau.map((col, colIdx) => (
-          <div
-            key={colIdx}
-            onClick={() => {
-              if (col.length === 0) tryMoveToTableau(colIdx);
-            }}
-            style={{
-              position: 'relative',
-              minHeight: '110px',
-              border: col.length === 0 ? '2px dashed #334a8a' : 'none',
-            }}
-          >
-            {col.map((card, cardIdx) => {
-              const isSel =
-                selected?.source === 'tableau' &&
-                selected.col === colIdx &&
-                cardIdx >= selected.index;
+      {/* Tableau */}
+      <div style={{ ...gridStyle, paddingBottom: '12px' }}>
+        {game.tableau.map((col, colIdx) => {
+          const stackMinHeight = `calc(${Math.max(0, col.length - 1)} * clamp(16px, 4vw, 24px) + clamp(68px, 18vw, 112px))`;
 
-              return renderCard(
-                card,
-                isSel,
-                (e) => {
-                  e.stopPropagation();
-                  if (!card.faceUp) return;
-                  if (selected) {
-                    if (
-                      selected.source === 'tableau' &&
-                      selected.col === colIdx &&
-                      selected.index === cardIdx
-                    ) {
-                      setSelected(null);
-                    } else {
-                      tryMoveToTableau(colIdx);
-                    }
-                  } else {
-                    setSelected({ source: 'tableau', col: colIdx, index: cardIdx });
-                  }
-                },
-                {
+          return (
+            <div
+              key={colIdx}
+              style={{
+                position: 'relative',
+                minHeight: col.length === 0 ? 'auto' : stackMinHeight,
+              }}
+            >
+              {col.length === 0 && (
+                <button
+                  type="button"
+                  aria-label={`Empty column ${colIdx + 1}`}
+                  onClick={() => tryMoveToTableau(colIdx)}
+                  style={{
+                    ...slotResetStyle,
+                    border: '2px dashed #334a8a',
+                    borderRadius: '4px',
+                    background: 'transparent',
+                  }}
+                />
+              )}
+
+              {col.map((card, cardIdx) => {
+                const isSel =
+                  selected?.source === 'tableau' &&
+                  selected.col === colIdx &&
+                  cardIdx >= selected.index;
+
+                const cardPosStyle = {
                   position: 'absolute',
-                  top: `${cardIdx * 24}px`,
+                  top: `calc(${cardIdx} * clamp(16px, 4vw, 24px))`,
                   left: 0,
+                  width: '100%',
+                  aspectRatio: '3 / 4',
                   zIndex: cardIdx + 1,
+                };
+
+                if (!card.faceUp) {
+                  return (
+                    <div key={card.id} style={cardPosStyle}>
+                      <CardFace card={card} isSelected={false} />
+                    </div>
+                  );
                 }
-              );
-            })}
-          </div>
-        ))}
+
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => {
+                      if (selected) {
+                        if (
+                          selected.source === 'tableau' &&
+                          selected.col === colIdx &&
+                          selected.index === cardIdx
+                        ) {
+                          setSelected(null);
+                        } else {
+                          tryMoveToTableau(colIdx);
+                        }
+                      } else {
+                        setSelected({ source: 'tableau', col: colIdx, index: cardIdx });
+                      }
+                    }}
+                    style={{
+                      ...slotResetStyle,
+                      ...cardPosStyle,
+                    }}
+                  >
+                    <CardFace card={card} isSelected={isSel} />
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
 
       {won && (

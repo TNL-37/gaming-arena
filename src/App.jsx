@@ -1,6 +1,16 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
+import { useAuth } from './useAuth';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
+import {
+  MAX_COINS,
+  HARD_MAX_COINS,
+  REFILL_AMOUNT,
+  REFILL_INTERVAL_MS,
+  getStreakMultiplier,
+  formatNextRefillText,
+} from './walletEngine';
 import SnakeGame from './games/snake/SnakeGame';
 import Game2048 from './games/game2048/Game2048';
 import MinesweeperGame from './games/minesweeper/MinesweeperGame';
@@ -18,10 +28,10 @@ const GAMES = [
     players: '1 PLAYER',
     cost: 50,
     desc: 'Eat apples, grow longer, and avoid walls.',
-    icon: '🐍',
+    icon: '\u{1F40D}',
     color: '#facc15',
     instructions: [
-      'Use Arrow Keys or W A S D (or the on-screen D-Pad) to steer the snake.',
+      'Use Arrow Keys or W A S D (or swipe / on-screen D-Pad) to steer the snake.',
       'Eat red apples to score +10 points and grow longer.',
       'Speed increases as your score climbs.',
       'Press Spacebar or PAUSE to pause anytime.',
@@ -35,7 +45,7 @@ const GAMES = [
     players: '1 PLAYER',
     cost: 50,
     desc: 'Slide and merge numbered tiles to reach 2048.',
-    icon: '🔢',
+    icon: '\u{1F522}',
     color: '#f43f5e',
     instructions: [
       'Use Arrow Keys, W A S D, swipe, or the D-Pad to slide all tiles.',
@@ -51,7 +61,7 @@ const GAMES = [
     players: '1 PLAYER',
     cost: 100,
     desc: 'Clear the grid using number clues. Dodge mines.',
-    icon: '💣',
+    icon: '\u{1F4A3}',
     color: '#22d3ee',
     instructions: [
       'Left-click a tile to reveal it. Your first click is always safe.',
@@ -67,11 +77,11 @@ const GAMES = [
     players: '1 PLAYER',
     cost: 100,
     desc: 'Fill the 9x9 grid with digits 1 through 9.',
-    icon: '🧩',
+    icon: '\u{1F9E9}',
     color: '#a855f7',
     instructions: [
       'Fill every empty cell with a number from 1 to 9.',
-      'Each row, column, and 3x3 box must contain 1–9 with no repeats.',
+      'Each row, column, and 3x3 box must contain 1\u20139 with no repeats.',
       'Click a cell and type a number (or use the on-screen number pad).',
       'Use HINT if you get stuck on a cell.',
     ],
@@ -83,28 +93,28 @@ const GAMES = [
     players: '1 PLAYER',
     cost: 100,
     desc: 'Classic Klondike card game. Stack all 4 suits.',
-    icon: '🃏',
+    icon: '\u{1F0CF}',
     color: '#22c55e',
     instructions: [
       'Build the 4 foundation piles up by suit from Ace to King.',
       'Stack tableau columns in descending order with alternating colors.',
-      'Click a card to select it, then click a destination column or foundation.',
-      'Click the stock pile to draw new cards when stuck.',
+      'Tap a card to select it, then tap a destination column or foundation.',
+      'Tap the stock pile to draw new cards when stuck.',
     ],
   },
   {
     id: 'ludo',
     title: 'LUDO',
     mode: 'multi',
-    players: 'MULTIPLAYER • 2-4P',
+    players: 'MULTIPLAYER \u2022 2-4P',
     cost: 200,
     desc: 'Roll the dice and race your tokens home.',
-    icon: '🎲',
+    icon: '\u{1F3B2}',
     color: '#3b82f6',
     instructions: [
-      'Choose 2–4 players, customize names, and toggle Human or Bot.',
+      'Choose 2\u20134 players, customize names, and toggle Human or Bot.',
       'Roll a 6 to move a token out of your home yard onto the board.',
-      'Starred squares are SAFE — tokens cannot be cut there.',
+      'Starred squares are SAFE \u2014 tokens cannot be cut there.',
       'Landing on an opponent on a non-safe tile cuts them back to their yard.',
       'Rolling a 6, cutting a token, or reaching home grants an extra turn.',
     ],
@@ -113,14 +123,14 @@ const GAMES = [
     id: 'dots-and-boxes',
     title: 'DOTS & BOXES',
     mode: 'multi',
-    players: 'MULTIPLAYER • 2-4P',
+    players: 'MULTIPLAYER \u2022 2-4P',
     cost: 150,
     desc: 'Draw lines, complete boxes, claim the board.',
-    icon: '✏️',
+    icon: '\u270F\uFE0F',
     color: '#ec4899',
     instructions: [
-      'Choose 2–4 players, grid size, custom names, and Human or Bot.',
-      'Take turns clicking between two adjacent dots to draw a line.',
+      'Choose 2\u20134 players, grid size, custom names, and Human or Bot.',
+      'Take turns tapping between two adjacent dots to draw a line.',
       'Completing the 4th side of a box claims it and grants an extra turn.',
       'Player with the most boxes when the grid is full wins!',
     ],
@@ -129,21 +139,536 @@ const GAMES = [
     id: 'chess',
     title: 'CHESS',
     mode: 'multi',
-    players: '1P VS BOT • 2P',
-    cost: 150,
+    players: '1P VS BOT \u2022 2P',
+    cost: 200,
     desc: 'Classic strategy. Challenge the AI or pass & play.',
-    icon: '♟️',
+    icon: '\u265F\uFE0F',
     color: '#10b981',
     instructions: [
       'Play against the AI bot (Easy, Medium, or Hard) or 2-Player Pass & Play.',
-      'Click a piece to see its legal moves, then click a highlighted square.',
+      'Tap a piece to see its legal moves, then tap a highlighted square.',
       'Pawns automatically promote to a Queen on the final rank.',
       'Use UNDO to take back a move or RESIGN to concede.',
     ],
   },
 ];
 
-function HomeHub({ coins, spendCoins }) {
+const TROPHY_ROWS = [
+  { game: 'Snake', fee: 50, mode: 'Score <100 / 100\u2013249 / 250+', trophies: '5 / 10 / 15' },
+  { game: '2048', fee: 50, mode: 'Reach 2048 (35,000+ pts)', trophies: '10 (15)' },
+  { game: 'Minesweeper', fee: 100, mode: 'Easy / Medium / Hard', trophies: '8 / 14 / 22' },
+  { game: 'Sudoku', fee: 100, mode: 'Easy / Med / Daily / Hard', trophies: '10 / 16 / 20 / 24' },
+  { game: 'Solitaire', fee: 100, mode: 'Standard Win', trophies: '12' },
+  { game: 'Dots & Boxes', fee: 150, mode: 'Bot 2P / 3P / 4P | Online', trophies: '15 / 18 / 22 | 28' },
+  { game: 'Chess', fee: 200, mode: 'Bot E / M / H | Online', trophies: '20 / 28 / 40 | 45' },
+  { game: 'Ludo', fee: 200, mode: 'Bot 2P / 3P / 4P | Online', trophies: '20 / 26 / 34 | 38 / 42 / 48' },
+];
+
+const UNIQUE_COSTS = Array.from(new Set(GAMES.map((g) => g.cost))).sort((a, b) => a - b);
+const STREAK_ROWS = [1, 2, 3, 4, 5];
+
+function extractUsername(row) {
+  if (!row || !row.profiles) return 'player';
+  if (Array.isArray(row.profiles)) return row.profiles[0]?.username || 'player';
+  return row.profiles.username || 'player';
+}
+
+function UsernameModal({ onCreateProfile, onSignOut }) {
+  const [username, setUsername] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
+    const result = await onCreateProfile(username);
+    setSubmitting(false);
+    if (!result.ok) {
+      setError(result.error || 'Could not save username.');
+    }
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <form
+        onSubmit={handleSubmit}
+        className="modal-panel"
+        style={{ '--modal-color': '#22d3ee', maxWidth: '460px' }}
+      >
+        <h2 className="modal-title" style={{ paddingRight: 0 }}>
+          CHOOSE YOUR USERNAME
+        </h2>
+        <p
+          style={{
+            color: '#cbd5e1',
+            fontSize: 'clamp(18px, 3.6vw, 20px)',
+            lineHeight: 1.35,
+            marginBottom: '18px',
+          }}
+        >
+          Signed in with Google! Pick a unique gamer tag (3{'\u2013'}20 characters:
+          letters, numbers, dots, dashes, or underscores). New accounts start with{' '}
+          {MAX_COINS.toLocaleString()} coins.
+        </p>
+
+        <input
+          type="text"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="player_one"
+          maxLength={20}
+          autoFocus
+          disabled={submitting}
+          style={{
+            width: '100%',
+            padding: '12px 14px',
+            background: '#0b1022',
+            border: '3px solid #334155',
+            color: '#f8fafc',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '12px',
+            marginBottom: '12px',
+          }}
+        />
+
+        {error && (
+          <div
+            style={{
+              background: '#7f1d1d',
+              border: '2px solid #f43f5e',
+              color: '#fecdd3',
+              fontFamily: 'var(--font-pixel)',
+              fontSize: '9px',
+              lineHeight: 1.5,
+              padding: '10px',
+              marginBottom: '14px',
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="submit"
+            className="pixel-btn"
+            disabled={submitting}
+            style={{ flex: 1, minWidth: '170px', '--card-color': '#22d3ee' }}
+          >
+            {submitting ? 'SAVING...' : 'SAVE USERNAME'}
+          </button>
+          <button
+            type="button"
+            className="pixel-tab"
+            disabled={submitting}
+            onClick={onSignOut}
+            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+          >
+            SIGN OUT
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function HowCoinsModal({ coins, maxCoins, streak, bestStreak, nextRefillText, isCloudMode, onClose }) {
+  const refillMinutes = Math.round(REFILL_INTERVAL_MS / 60000);
+  const nextMultiplier = getStreakMultiplier(streak + 1);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-panel modal-panel-wide"
+        style={{ '--modal-color': '#facc15' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="modal-close-btn"
+          aria-label="Close coin guide"
+          onClick={onClose}
+        >
+          {'\u2715'}
+        </button>
+
+        <h2 className="modal-title">
+          {'\u{1FA99}'} HOW COINS &amp; TROPHIES WORK
+        </h2>
+
+        <div className="stats-grid">
+          <div className="stat-box">
+            <div className="stat-label">YOUR COINS</div>
+            <div className="stat-value">
+              {coins.toLocaleString()}
+              <div style={{ fontSize: '8px', color: '#94a3b8', marginTop: '4px' }}>
+                cap {maxCoins.toLocaleString()}
+              </div>
+            </div>
+          </div>
+          <div className="stat-box">
+            <div className="stat-label">NEXT REFILL</div>
+            <div className="stat-value" style={{ color: '#22d3ee' }}>
+              {nextRefillText}
+            </div>
+          </div>
+          <div className="stat-box">
+            <div className="stat-label">WIN STREAK</div>
+            <div className="stat-value" style={{ color: '#22c55e' }}>
+              {streak} (BEST {bestStreak})
+            </div>
+          </div>
+          <div className="stat-box">
+            <div className="stat-label">NEXT WIN PAYS</div>
+            <div className="stat-value" style={{ color: '#f43f5e' }}>
+              {nextMultiplier.toFixed(2)}x
+            </div>
+          </div>
+        </div>
+
+        <h3 className="modal-section-title">WAYS TO EARN COINS</h3>
+        <ul className="modal-list">
+          <li>
+            <strong>Free Auto-Refill:</strong> Anytime you have fewer than{' '}
+            {MAX_COINS.toLocaleString()} coins, you automatically get +{REFILL_AMOUNT}{' '}
+            coins every {refillMinutes} minutes until you reach{' '}
+            {MAX_COINS.toLocaleString()}.
+          </li>
+          <li>
+            <strong>Win Refunds:</strong> Winning your first match returns 100% of
+            your entry fee (1.00x).
+          </li>
+          <li>
+            <strong>Streak Multipliers:</strong> Each win in a row boosts your
+            coin payout by +0.25x, up to 2.00x (double your entry fee) at a
+            5-win streak or higher. Streaks multiply coins only, not trophies.
+          </li>
+          <li>
+            <strong>Earn Past the Cap:</strong> Free refills stop at{' '}
+            {MAX_COINS.toLocaleString()}, but win payouts can stack your balance up
+            to {HARD_MAX_COINS.toLocaleString()} coins.
+          </li>
+        </ul>
+
+        <h3 className="modal-section-title">WIN STREAK PAYOUT TABLE</h3>
+        <div className="table-scroll">
+          <table className="coin-table">
+            <thead>
+              <tr>
+                <th>STREAK</th>
+                <th>MULTIPLIER</th>
+                {UNIQUE_COSTS.map((cost) => (
+                  <th key={cost}>
+                    {'\u{1FA99}'} {cost}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {STREAK_ROWS.map((s) => {
+                const mult = getStreakMultiplier(s);
+                const isNext = s === Math.min(5, streak + 1);
+                return (
+                  <tr key={s} className={isNext ? 'active-streak' : ''}>
+                    <td>{s === 5 ? '5+' : s}</td>
+                    <td>{mult.toFixed(2)}x</td>
+                    {UNIQUE_COSTS.map((cost) => (
+                      <td key={cost}>+{Math.round(cost * mult)}</td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p style={{ color: '#94a3b8', fontSize: '17px', marginTop: '6px' }}>
+          Highlighted row shows your multiplier on your next win.
+        </p>
+
+        <h3 className="modal-section-title">TROPHY REWARDS BY GAME &amp; DIFFICULTY</h3>
+        <div className="table-scroll">
+          <table className="coin-table">
+            <thead>
+              <tr>
+                <th>GAME</th>
+                <th>FEE</th>
+                <th>MODE / DIFFICULTY</th>
+                <th>{'\u{1F3C6}'} TROPHIES</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TROPHY_ROWS.map((row) => (
+                <tr key={row.game}>
+                  <td>{row.game}</td>
+                  <td>{row.fee}</td>
+                  <td>{row.mode}</td>
+                  <td>{row.trophies}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p style={{ color: '#94a3b8', fontSize: '17px', marginTop: '6px' }}>
+          Longer games like Chess and Ludo award the most trophies. Losses and draws give 0 (trophies never go down).
+        </p>
+
+        <h3 className="modal-section-title">GAME ENTRY FEES</h3>
+        <div className="fee-grid">
+          {GAMES.map((game) => (
+            <div key={game.id} className="fee-pill">
+              <span>
+                {game.icon} {game.title}
+              </span>
+              <span style={{ color: game.color }}>
+                {'\u{1FA99}'} {game.cost}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <h3 className="modal-section-title">GOOD TO KNOW</h3>
+        <ul className="modal-list">
+          <li>
+            Entry fees are charged when a match actually begins (after you pick
+            your difficulty or player setup). Replaying charges the fee again.
+          </li>
+          <li>
+            Local Pass &amp; Play (2+ humans on one screen) awards 0 trophies and
+            does not affect your win streak; finishing refunds your entry fee at 1.00x.
+          </li>
+          <li>
+            Losing a match against a bot or solo resets your win streak back to 0
+            (no coin refund).
+          </li>
+          <li>
+            {isCloudMode
+              ? 'Your coins, streaks, trophies, and refill timer are verified on the server and synced across all your devices.'
+              : 'Sign in with Google to save and verify your coins, streaks, and trophies in the cloud across devices.'}
+          </li>
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function LeaderboardModal({ currentUserId, onClose }) {
+  const [tab, setTab] = useState('overall');
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(Boolean(isSupabaseConfigured));
+  const [error, setError] = useState('');
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setLoading(false);
+      setRows([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        if (tab === 'overall') {
+          const { data, error: qErr } = await supabase
+            .from('leaderboard_scores')
+            .select('user_id, wins, trophies, profiles(username)')
+            .order('trophies', { ascending: false })
+            .limit(500);
+
+          if (cancelled) return;
+          if (qErr) {
+            setError('Could not load leaderboard. Please retry.');
+            return;
+          }
+
+          const totals = new Map();
+          (data || []).forEach((row) => {
+            const existing = totals.get(row.user_id) || {
+              user_id: row.user_id,
+              username: extractUsername(row),
+              trophies: 0,
+              wins: 0,
+            };
+            existing.trophies += Number(row.trophies) || 0;
+            existing.wins += Number(row.wins) || 0;
+            totals.set(row.user_id, existing);
+          });
+
+          const ranked = Array.from(totals.values())
+            .filter((r) => r.trophies > 0 || r.wins > 0)
+            .sort((a, b) => b.trophies - a.trophies || b.wins - a.wins)
+            .slice(0, 25);
+
+          setRows(ranked);
+        } else {
+          const { data, error: qErr } = await supabase
+            .from('leaderboard_scores')
+            .select('user_id, wins, trophies, profiles(username)')
+            .eq('game_id', tab)
+            .order('trophies', { ascending: false })
+            .order('wins', { ascending: false })
+            .limit(25);
+
+          if (cancelled) return;
+          if (qErr) {
+            setError('Could not load leaderboard. Please retry.');
+            return;
+          }
+
+          const ranked = (data || [])
+            .map((row) => ({
+              user_id: row.user_id,
+              username: extractUsername(row),
+              trophies: Number(row.trophies) || 0,
+              wins: Number(row.wins) || 0,
+            }))
+            .filter((r) => r.trophies > 0 || r.wins > 0);
+
+          setRows(ranked);
+        }
+      } catch {
+        if (!cancelled) setError('Network error loading leaderboard.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, refreshTick]);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-panel modal-panel-wide"
+        style={{ '--modal-color': '#22c55e' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="modal-close-btn"
+          aria-label="Close leaderboard"
+          onClick={onClose}
+        >
+          {'\u2715'}
+        </button>
+
+        <h2 className="modal-title">{'\u{1F3C6}'} GLOBAL LEADERBOARD</h2>
+
+        <div
+          style={{
+            display: 'flex',
+            gap: '6px',
+            flexWrap: 'wrap',
+            marginBottom: '14px',
+          }}
+        >
+          <button
+            type="button"
+            className={`pixel-tab pixel-tab-sm ${tab === 'overall' ? 'active' : ''}`}
+            onClick={() => setTab('overall')}
+          >
+            OVERALL
+          </button>
+          {GAMES.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              className={`pixel-tab pixel-tab-sm ${tab === g.id ? 'active' : ''}`}
+              onClick={() => setTab(g.id)}
+            >
+              {g.icon} {g.title}
+            </button>
+          ))}
+        </div>
+
+        {!isSupabaseConfigured ? (
+          <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '18px 0' }}>
+            Online leaderboards are unavailable in offline mode.
+          </p>
+        ) : loading ? (
+          <p style={{ color: '#94a3b8', fontFamily: 'var(--font-pixel)', fontSize: '10px', textAlign: 'center', padding: '24px 0' }}>
+            LOADING RANKINGS...
+          </p>
+        ) : error ? (
+          <div style={{ textAlign: 'center', padding: '18px 0' }}>
+            <p style={{ color: '#fecdd3', fontSize: '20px', marginBottom: '12px' }}>{error}</p>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              style={{ borderColor: '#facc15', color: '#facc15' }}
+            >
+              RETRY
+            </button>
+          </div>
+        ) : rows.length === 0 ? (
+          <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '20px 0' }}>
+            No wins recorded yet. Play a match to claim #1!
+          </p>
+        ) : (
+          <div className="table-scroll">
+            <table className="coin-table">
+              <thead>
+                <tr>
+                  <th>RANK</th>
+                  <th>PLAYER</th>
+                  <th>{'\u{1F3C6}'} TROPHIES</th>
+                  <th>WINS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, idx) => (
+                  <tr
+                    key={r.user_id}
+                    className={r.user_id === currentUserId ? 'active-streak' : ''}
+                  >
+                    <td>#{idx + 1}</td>
+                    <td>@{r.username}</td>
+                    <td>{r.trophies.toLocaleString()}</td>
+                    <td>{r.wins.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HomeHub({
+  coins,
+  lockState,
+  onSignIn,
+  onRetryProfile,
+  onOpenCoinsGuide,
+  onOpenLeaderboard,
+}) {
   const [filter, setFilter] = useState('all');
   const navigate = useNavigate();
 
@@ -151,47 +676,104 @@ function HomeHub({ coins, spendCoins }) {
     filter === 'all' ? GAMES : GAMES.filter((g) => g.mode === filter);
 
   const handlePlay = (game) => {
-    if (coins < game.cost) return;
-    const ok = spendCoins(game.cost);
-    if (ok) {
-      navigate(`/${game.id}`);
+    if (lockState === 'signed_out') {
+      onSignIn();
+      return;
     }
+    if (lockState === 'profile_error') {
+      onRetryProfile();
+      return;
+    }
+    if (lockState !== 'ready') return;
+    if (coins < game.cost) return;
+
+    navigate(`/${game.id}`);
   };
 
   return (
     <main className="arena-container">
       <header className="hero-banner">
-        <div className="hero-kicker">★ ARCADE ★</div>
+        <div className="hero-kicker">{'\u2605'} ARCADE {'\u2605'}</div>
         <h1 className="hero-title">GAMING ARENA</h1>
         <div className="hero-subtitle">
-          8 CLASSIC GAMES • WIN REFUNDS &amp; STREAK MULTIPLIERS
+          8 CLASSIC GAMES {'\u2022'} WIN REFUNDS, STREAKS &amp; TROPHIES
         </div>
+        {lockState === 'signed_out' && (
+          <div style={{ marginTop: '16px' }}>
+            <button
+              type="button"
+              className="pixel-tab"
+              onClick={onSignIn}
+              style={{ borderColor: '#facc15', color: '#facc15' }}
+            >
+              {'\u{1F512}'} SIGN IN WITH GOOGLE TO PLAY
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="filter-bar">
         <button
+          type="button"
           className={`pixel-tab ${filter === 'all' ? 'active' : ''}`}
           onClick={() => setFilter('all')}
         >
           ALL GAMES (8)
         </button>
         <button
+          type="button"
           className={`pixel-tab ${filter === 'single' ? 'active' : ''}`}
           onClick={() => setFilter('single')}
         >
           SINGLE PLAYER (5)
         </button>
         <button
+          type="button"
           className={`pixel-tab ${filter === 'multi' ? 'active' : ''}`}
           onClick={() => setFilter('multi')}
         >
           MULTIPLAYER (3)
+        </button>
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={onOpenLeaderboard}
+          style={{ borderColor: '#22c55e', color: '#22c55e' }}
+        >
+          {'\u{1F3C6}'} LEADERBOARD
+        </button>
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={onOpenCoinsGuide}
+          style={{ borderColor: '#facc15', color: '#facc15' }}
+        >
+          {'\u{1FA99}'} HOW COINS WORK
         </button>
       </div>
 
       <section className="games-grid">
         {visibleGames.map((game) => {
           const canAfford = coins >= game.cost;
+          let btnLabel = canAfford
+            ? `PLAY \u2022 \u{1FA99} ${game.cost}`
+            : `NEED ${game.cost} COINS`;
+          let btnDisabled = !canAfford;
+
+          if (lockState === 'signed_out') {
+            btnLabel = '\u{1F512} SIGN IN TO PLAY';
+            btnDisabled = false;
+          } else if (lockState === 'loading') {
+            btnLabel = 'CHECKING ACCOUNT...';
+            btnDisabled = true;
+          } else if (lockState === 'profile_error') {
+            btnLabel = 'RETRY ACCOUNT LOAD';
+            btnDisabled = false;
+          } else if (lockState === 'needs_username') {
+            btnLabel = 'PICK USERNAME FIRST';
+            btnDisabled = true;
+          }
+
           return (
             <div
               key={game.id}
@@ -201,21 +783,16 @@ function HomeHub({ coins, spendCoins }) {
               <div className="game-icon">{game.icon}</div>
               <h2 className="game-title">{game.title}</h2>
               <div className="game-meta">
-                {game.players} • 🪙 {game.cost}
+                {game.players} {'\u2022'} {'\u{1FA99}'} {game.cost}
               </div>
               <p className="game-desc">{game.desc}</p>
               <button
+                type="button"
                 className="pixel-btn"
-                disabled={!canAfford}
+                disabled={btnDisabled}
                 onClick={() => handlePlay(game)}
-                style={{
-                  opacity: canAfford ? 1 : 0.45,
-                  cursor: canAfford ? 'pointer' : 'not-allowed',
-                }}
               >
-                {canAfford
-                  ? `INSERT ${game.cost} COINS / PLAY`
-                  : `NEED ${game.cost} COINS`}
+                {btnLabel}
               </button>
             </div>
           );
@@ -225,61 +802,166 @@ function HomeHub({ coins, spendCoins }) {
   );
 }
 
-function GameShell({ game, coins, spendCoins, recordWin, recordLoss }) {
+function GameShell({
+  game,
+  coins,
+  isCloudMode,
+  onStartCloudGame,
+  onFinishCloudGame,
+  onSpendLocalCoins,
+  onRecordLocalWin,
+  onRecordLocalLoss,
+  lockState,
+  onSignIn,
+  onRetryProfile,
+  onSignOut,
+}) {
   const [showHelp, setShowHelp] = useState(false);
   const [rewardBanner, setRewardBanner] = useState('');
   const [entryError, setEntryError] = useState('');
+  const [ticketErrorMsg, setTicketErrorMsg] = useState('');
+  const [entered, setEntered] = useState(false);
+  const [gameKey, setGameKey] = useState(0);
 
-  // Entry fee paid on HomeHub grants one free first start inside GameShell
-  const ticketActiveRef = useRef(true);
+  const mountedRef = useRef(true);
+  const pendingTicketRef = useRef(null);
   const hasSettledMatchRef = useRef(false);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!entered && lockState === 'ready' && coins >= game.cost) {
+      setEntered(true);
+    }
+  }, [entered, lockState, coins, game.cost]);
+
+  useEffect(() => {
     if (!entryError) return;
-    const id = setTimeout(() => setEntryError(''), 3500);
+    const id = setTimeout(() => setEntryError(''), 4000);
     return () => clearTimeout(id);
   }, [entryError]);
 
-  const handleConsumeTicket = useCallback(() => {
-    if (ticketActiveRef.current) {
-      ticketActiveRef.current = false;
+  useEffect(() => {
+    if (!showHelp) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowHelp(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showHelp]);
+
+  const handleConsumeTicket = useCallback(
+    (rawMode = 'default') => {
+      if (lockState !== 'ready') return false;
+      const matchMode = String(rawMode || 'default').toLowerCase().trim() || 'default';
+
+      if (isCloudMode) {
+        if (coins < game.cost) {
+          setEntryError(
+            `NEED ${game.cost} COINS TO PLAY \u2014 WAIT FOR REFILL OR GO BACK TO ARENA`
+          );
+          return false;
+        }
+
+        hasSettledMatchRef.current = false;
+        setRewardBanner('');
+        setEntryError('');
+        setTicketErrorMsg('');
+
+        const ticketPromise = onStartCloudGame(game.id, matchMode);
+        pendingTicketRef.current = ticketPromise;
+
+        ticketPromise.then((res) => {
+          if (!mountedRef.current) return;
+          if (!res.ok) {
+            pendingTicketRef.current = null;
+            setTicketErrorMsg(res.message || 'Could not start match.');
+          }
+        });
+
+        return true;
+      }
+
+      const ok = onSpendLocalCoins(game.cost);
+      if (!ok) {
+        setEntryError(
+          `NEED ${game.cost} COINS TO PLAY \u2014 WAIT FOR REFILL OR GO BACK TO ARENA`
+        );
+        return false;
+      }
+
       hasSettledMatchRef.current = false;
       setRewardBanner('');
       setEntryError('');
       return true;
-    }
-
-    const ok = spendCoins(game.cost);
-    if (!ok) {
-      setEntryError(
-        `NEED ${game.cost} COINS TO PLAY AGAIN — WAIT FOR REFILL OR GO BACK TO ARENA`
-      );
-      return false;
-    }
-
-    hasSettledMatchRef.current = false;
-    setRewardBanner('');
-    setEntryError('');
-    return true;
-  }, [spendCoins, game.cost]);
+    },
+    [lockState, isCloudMode, coins, game.cost, game.id, onStartCloudGame, onSpendLocalCoins]
+  );
 
   const handleMatchEnd = useCallback(
-    (won) => {
+    async (won, score = null) => {
+      if (lockState !== 'ready') return;
       if (hasSettledMatchRef.current) return;
       hasSettledMatchRef.current = true;
-      ticketActiveRef.current = false;
+
+      if (isCloudMode) {
+        const ticketPromise = pendingTicketRef.current;
+        if (!ticketPromise) {
+          setEntryError('Match ticket missing. Start a new round.');
+          return;
+        }
+        const ticketRes = await ticketPromise;
+        if (!mountedRef.current) return;
+        if (!ticketRes?.ok || !ticketRes.ticketId) {
+          setEntryError(ticketRes?.message || 'Could not verify entry ticket.');
+          return;
+        }
+
+        const result = await onFinishCloudGame(ticketRes.ticketId, won, score);
+        if (!mountedRef.current) return;
+        if (!result.ok) {
+          setEntryError(result.message || 'Could not save match result.');
+          return;
+        }
+
+        if (won && result.mode === 'local_pvp') {
+          setRewardBanner(
+            `\u{1FA99} +${result.payout} COINS (LOCAL REFUND \u2022 0 TROPHIES)`
+          );
+        } else if (won) {
+          const trophyText = result.trophies > 0 ? ` \u2022 \u{1F3C6} +${result.trophies}` : '';
+          setRewardBanner(
+            `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK${trophyText})`
+          );
+        } else {
+          setRewardBanner('');
+        }
+        return;
+      }
 
       if (won) {
-        const { payout, multiplier, streak } = recordWin(game.cost);
+        const { payout, multiplier, streak } = onRecordLocalWin(game.cost);
         setRewardBanner(
-          `🪙 +${payout} COINS (${multiplier.toFixed(2)}x • 🔥 ${streak} STREAK)`
+          `\u{1FA99} +${payout} COINS (${multiplier.toFixed(2)}x \u2022 \u{1F525} ${streak} STREAK)`
         );
       } else {
-        recordLoss();
+        onRecordLocalLoss();
         setRewardBanner('');
       }
     },
-    [recordWin, recordLoss, game.cost]
+    [
+      lockState,
+      isCloudMode,
+      onFinishCloudGame,
+      onRecordLocalWin,
+      onRecordLocalLoss,
+      game.cost,
+    ]
   );
 
   const gameProps = {
@@ -290,28 +972,170 @@ function GameShell({ game, coins, spendCoins, recordWin, recordLoss }) {
   };
 
   const renderGame = () => {
-    if (game.id === 'snake') return <SnakeGame {...gameProps} />;
-    if (game.id === '2048') return <Game2048 {...gameProps} />;
-    if (game.id === 'minesweeper') return <MinesweeperGame {...gameProps} />;
-    if (game.id === 'sudoku') return <SudokuGame {...gameProps} />;
-    if (game.id === 'solitaire') return <SolitaireGame {...gameProps} />;
-    if (game.id === 'ludo') return <LudoGame {...gameProps} />;
-    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame {...gameProps} />;
-    if (game.id === 'chess') return <ChessGame {...gameProps} />;
+    if (game.id === 'snake') return <SnakeGame key={gameKey} {...gameProps} />;
+    if (game.id === '2048') return <Game2048 key={gameKey} {...gameProps} />;
+    if (game.id === 'minesweeper') return <MinesweeperGame key={gameKey} {...gameProps} />;
+    if (game.id === 'sudoku') return <SudokuGame key={gameKey} {...gameProps} />;
+    if (game.id === 'solitaire') return <SolitaireGame key={gameKey} {...gameProps} />;
+    if (game.id === 'ludo') return <LudoGame key={gameKey} {...gameProps} />;
+    if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame key={gameKey} {...gameProps} />;
+    if (game.id === 'chess') return <ChessGame key={gameKey} {...gameProps} />;
     return null;
   };
+
+  const renderLockCard = () => (
+    <div className="lock-card">
+      <div style={{ fontSize: '42px', marginBottom: '12px' }}>{'\u{1F512}'}</div>
+      <h2
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(12px, 2.8vw, 15px)',
+          lineHeight: 1.4,
+          color: '#facc15',
+          marginBottom: '12px',
+        }}
+      >
+        SIGN IN TO PLAY {game.title}
+      </h2>
+      <p
+        style={{
+          color: '#cbd5e1',
+          fontSize: 'clamp(18px, 3.6vw, 20px)',
+          lineHeight: 1.35,
+          marginBottom: '18px',
+        }}
+      >
+        {lockState === 'loading'
+          ? 'Checking your Google account...'
+          : lockState === 'profile_error'
+            ? 'Could not load your player profile. Retry to unlock this game.'
+            : lockState === 'needs_username'
+              ? 'Finish picking your username in the popup to unlock this game.'
+              : 'Please sign in with Google and pick a username before opening any game.'}
+      </p>
+
+      {lockState === 'signed_out' && (
+        <button
+          type="button"
+          className="pixel-btn"
+          onClick={onSignIn}
+          style={{ '--card-color': '#facc15' }}
+        >
+          SIGN IN WITH GOOGLE
+        </button>
+      )}
+
+      {lockState === 'profile_error' && (
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="pixel-tab"
+            onClick={onRetryProfile}
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+          >
+            RETRY
+          </button>
+          <button
+            type="button"
+            className="pixel-tab"
+            onClick={onSignOut}
+            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+          >
+            SIGN OUT
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderInsufficientCoinsCard = () => (
+    <div className="lock-card" style={{ borderColor: game.color }}>
+      <div style={{ fontSize: '42px', marginBottom: '12px' }}>{game.icon}</div>
+      <h2
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(12px, 2.8vw, 15px)',
+          lineHeight: 1.4,
+          color: game.color,
+          marginBottom: '12px',
+        }}
+      >
+        NEED {game.cost} COINS
+      </h2>
+      <p
+        style={{
+          color: '#cbd5e1',
+          fontSize: 'clamp(18px, 3.6vw, 20px)',
+          lineHeight: 1.35,
+          marginBottom: '18px',
+        }}
+      >
+        {game.title} costs {'\u{1FA99}'} {game.cost} coins per match. You currently have{' '}
+        {'\u{1FA99}'} {coins.toLocaleString()} coins. Wait for your next free refill!
+      </p>
+      <Link to="/" className="pixel-tab" style={{ display: 'inline-block' }}>
+        {'\u2190'} BACK TO ARENA
+      </Link>
+    </div>
+  );
+
+  const renderTicketErrorCard = () => (
+    <div className="lock-card" style={{ borderColor: '#f43f5e' }}>
+      <div style={{ fontSize: '42px', marginBottom: '12px' }}>{game.icon}</div>
+      <h2
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(12px, 2.8vw, 15px)',
+          lineHeight: 1.4,
+          color: '#f43f5e',
+          marginBottom: '12px',
+        }}
+      >
+        COULD NOT START MATCH
+      </h2>
+      <p
+        style={{
+          color: '#fecdd3',
+          fontSize: 'clamp(18px, 3.6vw, 20px)',
+          lineHeight: 1.35,
+          marginBottom: '18px',
+        }}
+      >
+        {ticketErrorMsg}
+      </p>
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={() => {
+            setTicketErrorMsg('');
+            setGameKey((k) => k + 1);
+          }}
+          style={{ borderColor: '#facc15', color: '#facc15' }}
+        >
+          TRY AGAIN
+        </button>
+        <Link to="/" className="pixel-tab">
+          {'\u2190'} BACK TO ARENA
+        </Link>
+      </div>
+    </div>
+  );
+
+  const showGame = entered || (lockState === 'ready' && coins >= game.cost);
 
   return (
     <div className="game-page">
       <div className="game-page-header">
         <Link to="/" className="back-btn">
-          ← BACK TO ARENA
+          {'\u2190'} BACK TO ARENA
         </Link>
         <h1 className="game-page-title" style={{ color: game.color }}>
           {game.icon} {game.title}
         </h1>
         <button
-          className="pixel-tab"
+          type="button"
+          className="pixel-tab pixel-tab-sm"
           style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
           onClick={() => setShowHelp(true)}
         >
@@ -319,133 +1143,69 @@ function GameShell({ game, coins, spendCoins, recordWin, recordLoss }) {
         </button>
       </div>
 
-      {rewardBanner && (
+      {rewardBanner && lockState === 'ready' && (
         <div
+          className="toast-banner"
           onClick={() => setRewardBanner('')}
           title="Click to dismiss"
           style={{
-            position: 'fixed',
-            top: '68px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 2000,
-            padding: '10px 16px',
+            top: '72px',
             background: '#14532d',
             border: '3px solid #22c55e',
-            boxShadow: '0 6px 0 rgba(0,0,0,0.6)',
             color: '#bbf7d0',
-            fontFamily: 'var(--font-pixel)',
-            fontSize: '10px',
-            textAlign: 'center',
             cursor: 'pointer',
-            maxWidth: '92vw',
           }}
         >
           {rewardBanner}
         </div>
       )}
 
-      {entryError && (
+      {entryError && lockState === 'ready' && (
         <div
+          className="toast-banner"
           onClick={() => setEntryError('')}
           title="Click to dismiss"
           style={{
-            position: 'fixed',
-            top: rewardBanner ? '114px' : '68px',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 2000,
-            padding: '10px 16px',
+            top: rewardBanner ? '122px' : '72px',
             background: '#7f1d1d',
             border: '3px solid #f43f5e',
-            boxShadow: '0 6px 0 rgba(0,0,0,0.6)',
             color: '#fecdd3',
-            fontFamily: 'var(--font-pixel)',
-            fontSize: '10px',
-            textAlign: 'center',
             cursor: 'pointer',
-            maxWidth: '92vw',
           }}
         >
           {entryError}
         </div>
       )}
 
-      <div className="game-stage">{renderGame()}</div>
+      <div className="game-stage">
+        {lockState !== 'ready'
+          ? renderLockCard()
+          : ticketErrorMsg
+            ? renderTicketErrorCard()
+            : !showGame
+              ? renderInsufficientCoinsCard()
+              : renderGame()}
+      </div>
 
       {showHelp && (
-        <div
-          onClick={() => setShowHelp(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(6, 10, 24, 0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '20px',
-            zIndex: 1000,
-          }}
-        >
+        <div className="modal-backdrop" onClick={() => setShowHelp(false)}>
           <div
+            className="modal-panel"
+            style={{ '--modal-color': game.color, maxWidth: '480px' }}
             onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'relative',
-              background: '#131b36',
-              border: `4px solid ${game.color}`,
-              boxShadow: '0 10px 0 rgba(0,0,0,0.65)',
-              maxWidth: '480px',
-              width: '100%',
-              padding: '28px 24px 24px',
-            }}
           >
             <button
+              type="button"
+              className="modal-close-btn"
               aria-label="Close instructions"
               onClick={() => setShowHelp(false)}
-              style={{
-                position: 'absolute',
-                top: '12px',
-                right: '12px',
-                background: '#f43f5e',
-                color: '#fff',
-                border: '3px solid #000',
-                fontFamily: 'var(--font-pixel)',
-                fontSize: '12px',
-                width: '34px',
-                height: '34px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
             >
-              ✕
+              {'\u2715'}
             </button>
 
-            <h2
-              style={{
-                fontFamily: 'var(--font-pixel)',
-                fontSize: '14px',
-                color: game.color,
-                marginBottom: '18px',
-                paddingRight: '36px',
-              }}
-            >
-              HOW TO PLAY {game.title}
-            </h2>
+            <h2 className="modal-title">HOW TO PLAY {game.title}</h2>
 
-            <ul
-              style={{
-                listStyle: 'square',
-                paddingLeft: '20px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px',
-                color: '#e2e8f0',
-                fontSize: '21px',
-                lineHeight: 1.35,
-              }}
-            >
+            <ul className="modal-list">
               {game.instructions.map((line, i) => (
                 <li key={i}>{line}</li>
               ))}
@@ -458,23 +1218,278 @@ function GameShell({ game, coins, spendCoins, recordWin, recordLoss }) {
 }
 
 export default function App() {
-  const { coins, maxCoins, streak, nextRefillText, spendCoins, recordWin, recordLoss } =
-    useCoinWallet();
+  const [showCoinsGuide, setShowCoinsGuide] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastRefillSyncRef = useRef(0);
+
+  const localWallet = useCoinWallet();
+
+  const {
+    isSupabaseConfigured: cloudConfigured,
+    user,
+    profile,
+    clockOffsetMs,
+    authLoading,
+    profileLoading,
+    profileLoadError,
+    authError,
+    clearAuthError,
+    retryProfileLoad,
+    signInWithGoogle,
+    signOut,
+    createProfile,
+    syncCloudWallet,
+    startGameSession,
+    finishGameSession,
+    needsUsername,
+  } = useAuth();
+
+  const isCloudMode = Boolean(cloudConfigured && user && profile);
+
+  useEffect(() => {
+    if (!isCloudMode) return undefined;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isCloudMode]);
+
+  useEffect(() => {
+    if (!isCloudMode) return undefined;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncCloudWallet();
+      }
+    };
+    window.addEventListener('focus', syncCloudWallet);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', syncCloudWallet);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isCloudMode, syncCloudWallet]);
+
+  const estimatedServerNow = nowMs + clockOffsetMs;
+  const parsedLastRefill = profile?.last_refill_at
+    ? Date.parse(profile.last_refill_at)
+    : estimatedServerNow;
+  const cloudLastRefillMs = Number.isFinite(parsedLastRefill)
+    ? parsedLastRefill
+    : estimatedServerNow;
+
+  useEffect(() => {
+    if (!isCloudMode || !profile) return;
+    if (profile.coins >= MAX_COINS) return;
+    if (estimatedServerNow - cloudLastRefillMs >= REFILL_INTERVAL_MS) {
+      if (Date.now() - lastRefillSyncRef.current > 5000) {
+        lastRefillSyncRef.current = Date.now();
+        syncCloudWallet();
+      }
+    }
+  }, [isCloudMode, profile, estimatedServerNow, cloudLastRefillMs, syncCloudWallet]);
+
+  const coins = isCloudMode ? profile.coins : localWallet.coins;
+  const maxCoins = MAX_COINS;
+  const streak = isCloudMode ? profile.streak : localWallet.streak;
+  const bestStreak = isCloudMode ? profile.best_streak : localWallet.bestStreak;
+  const nextRefillText = isCloudMode
+    ? formatNextRefillText(
+        { coins: profile.coins, lastRefillAt: cloudLastRefillMs },
+        estimatedServerNow
+      )
+    : localWallet.nextRefillText;
+
+  let lockState = 'ready';
+  if (cloudConfigured) {
+    if (authLoading || profileLoading) lockState = 'loading';
+    else if (!user) lockState = 'signed_out';
+    else if (profileLoadError) lockState = 'profile_error';
+    else if (!profile) lockState = 'needs_username';
+  }
+
+  const renderTopbarRight = () => {
+    if (!cloudConfigured) {
+      return <span className="topbar-badge">OFFLINE MODE</span>;
+    }
+
+    if (authLoading || profileLoading) {
+      return <span className="topbar-badge">SYNCING...</span>;
+    }
+
+    if (!user) {
+      return (
+        <button
+          type="button"
+          className="pixel-tab pixel-tab-sm"
+          onClick={signInWithGoogle}
+          style={{ borderColor: '#facc15', color: '#facc15' }}
+        >
+          SIGN IN WITH GOOGLE
+        </button>
+      );
+    }
+
+    if (profile) {
+      return (
+        <>
+          <span
+            className="topbar-badge"
+            style={{ borderColor: '#22c55e', color: '#bbf7d0' }}
+          >
+            @{profile.username}
+          </span>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={signOut}
+            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+          >
+            SIGN OUT
+          </button>
+        </>
+      );
+    }
+
+    if (profileLoadError) {
+      return (
+        <>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={retryProfileLoad}
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+          >
+            RETRY
+          </button>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={signOut}
+            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+          >
+            SIGN OUT
+          </button>
+        </>
+      );
+    }
+
+    return (
+      <span className="topbar-badge" style={{ color: '#facc15' }}>
+        SETUP PROFILE
+      </span>
+    );
+  };
 
   return (
     <BrowserRouter>
       <nav className="arcade-topbar">
-        <Link to="/" className="topbar-left">
-          🪙 {coins} / {maxCoins} • {nextRefillText}
-          {streak > 0 ? ` • 🔥 ${streak} STREAK` : ''}
-        </Link>
-        <span className="topbar-badge">OFFLINE MODE</span>
+        <div className="topbar-left">
+          <Link to="/" className="topbar-wallet">
+            {'\u{1FA99}'} {coins} / {maxCoins} {'\u2022'} {nextRefillText}
+            {streak > 0 ? ` \u2022 \u{1F525} ${streak} STREAK` : ''}
+          </Link>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={() => setShowCoinsGuide(true)}
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+          >
+            ? COINS
+          </button>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={() => setShowLeaderboard(true)}
+            style={{ borderColor: '#22c55e', color: '#22c55e' }}
+          >
+            {'\u{1F3C6}'} TOP
+          </button>
+        </div>
+        <div className="topbar-right">{renderTopbarRight()}</div>
       </nav>
+
+      {authError && (
+        <div
+          className="toast-banner"
+          onClick={clearAuthError}
+          title="Click to dismiss"
+          style={{
+            top: '72px',
+            background: '#7f1d1d',
+            border: '3px solid #f43f5e',
+            color: '#fecdd3',
+            cursor: 'pointer',
+          }}
+        >
+          {authError}
+        </div>
+      )}
+
+      {profileLoadError && (
+        <div
+          className="toast-banner"
+          style={{
+            top: authError ? '122px' : '72px',
+            background: '#7f1d1d',
+            border: '3px solid #f43f5e',
+            color: '#fecdd3',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+          }}
+        >
+          <span>{profileLoadError}</span>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            onClick={retryProfileLoad}
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+          >
+            RETRY
+          </button>
+        </div>
+      )}
+
+      {needsUsername && (
+        <UsernameModal
+          onCreateProfile={createProfile}
+          onSignOut={signOut}
+        />
+      )}
+
+      {showCoinsGuide && (
+        <HowCoinsModal
+          coins={coins}
+          maxCoins={maxCoins}
+          streak={streak}
+          bestStreak={bestStreak}
+          nextRefillText={nextRefillText}
+          isCloudMode={isCloudMode}
+          onClose={() => setShowCoinsGuide(false)}
+        />
+      )}
+
+      {showLeaderboard && (
+        <LeaderboardModal
+          currentUserId={user?.id ?? null}
+          onClose={() => setShowLeaderboard(false)}
+        />
+      )}
 
       <Routes>
         <Route
           path="/"
-          element={<HomeHub coins={coins} spendCoins={spendCoins} />}
+          element={
+            <HomeHub
+              coins={coins}
+              lockState={lockState}
+              onSignIn={signInWithGoogle}
+              onRetryProfile={retryProfileLoad}
+              onOpenCoinsGuide={() => setShowCoinsGuide(true)}
+              onOpenLeaderboard={() => setShowLeaderboard(true)}
+            />
+          }
         />
         {GAMES.map((game) => (
           <Route
@@ -485,9 +1500,16 @@ export default function App() {
                 key={game.id}
                 game={game}
                 coins={coins}
-                spendCoins={spendCoins}
-                recordWin={recordWin}
-                recordLoss={recordLoss}
+                isCloudMode={isCloudMode}
+                onStartCloudGame={startGameSession}
+                onFinishCloudGame={finishGameSession}
+                onSpendLocalCoins={localWallet.spendCoins}
+                onRecordLocalWin={localWallet.recordWin}
+                onRecordLocalLoss={localWallet.recordLoss}
+                lockState={lockState}
+                onSignIn={signInWithGoogle}
+                onRetryProfile={retryProfileLoad}
+                onSignOut={signOut}
               />
             }
           />

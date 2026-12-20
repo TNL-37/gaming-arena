@@ -31,12 +31,12 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
 
   const hasTicketRef = useRef(false);
 
+  const boardMaxWidth = cols * cellPx + (cols - 1) * 2 + 16;
+  const boardMinWidth = cols * 24 + (cols - 1) * 2 + 16;
+
   const resetGame = useCallback(
     (diffKey = difficulty) => {
-      if (status !== 'READY') {
-        if (onConsumeTicket && !onConsumeTicket()) return;
-        hasTicketRef.current = true;
-      }
+      hasTicketRef.current = false;
       const cfg = DIFFICULTIES[diffKey];
       setDifficulty(diffKey);
       setGrid(createEmptyGrid(cfg.rows, cfg.cols));
@@ -44,7 +44,7 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
       setStatus('READY');
       setSeconds(0);
     },
-    [difficulty, status, onConsumeTicket]
+    [difficulty]
   );
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
     let currentGrid = grid;
     if (firstClick) {
       if (!hasTicketRef.current) {
-        if (onConsumeTicket && !onConsumeTicket()) return;
+        if (onConsumeTicket && !onConsumeTicket(difficulty.toLowerCase())) return;
         hasTicketRef.current = true;
       }
       currentGrid = placeMines(rows, cols, mines, r, c);
@@ -133,22 +133,35 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          gap: '16px',
+          flexWrap: 'wrap',
+          gap: '12px',
           width: '100%',
-          maxWidth: `${cols * cellPx + 16}px`,
+          maxWidth: `${boardMaxWidth}px`,
           fontFamily: 'var(--font-pixel)',
-          fontSize: '11px',
+          fontSize: 'clamp(9px, 2.5vw, 11px)',
         }}
       >
-        <span style={{ color: '#f43f5e' }}>💣 {minesLeft}</span>
-        <span style={{ color: '#22d3ee' }}>⏱ {String(seconds).padStart(3, '0')}s</span>
+        <span style={{ color: '#f43f5e' }}>{'\u{1F4A3}'} {minesLeft}</span>
+        <span style={{ color: '#22d3ee' }}>{'\u23F1'} {String(seconds).padStart(3, '0')}s</span>
       </div>
 
-      <div style={{ position: 'relative', overflowX: 'auto', maxWidth: '100%' }}>
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          maxWidth: '100%',
+          overflowX: 'auto',
+          WebkitOverflowScrolling: 'touch',
+          paddingBottom: '4px',
+        }}
+      >
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${cols}, ${cellPx}px)`,
+            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+            width: `min(100%, ${boardMaxWidth}px)`,
+            minWidth: `${boardMinWidth}px`,
+            margin: '0 auto',
             background: '#0b1021',
             border: '4px solid #22d3ee',
             padding: '4px',
@@ -164,13 +177,13 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
               if (cell.isRevealed) {
                 bg = cell.isMine ? '#f43f5e' : '#0e1630';
                 if (cell.isMine) {
-                  content = '💣';
+                  content = '\u{1F4A3}';
                 } else if (cell.adjacent > 0) {
                   content = cell.adjacent;
                   color = NUM_COLORS[cell.adjacent] || '#fff';
                 }
               } else if (cell.isFlagged) {
-                content = '🚩';
+                content = '\u{1F6A9}';
               }
 
               return (
@@ -179,21 +192,26 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
                   onClick={() => handleCellClick(r, c)}
                   onContextMenu={(e) => handleRightClick(e, r, c)}
                   style={{
-                    width: `${cellPx}px`,
-                    height: `${cellPx}px`,
+                    width: '100%',
+                    aspectRatio: '1 / 1',
+                    minWidth: 0,
+                    overflow: 'hidden',
                     background: bg,
                     color,
                     border: cell.isRevealed
                       ? '1px solid #162044'
                       : '2px outset #3b5296',
                     fontFamily: 'var(--font-pixel)',
-                    fontSize: cellPx <= 26 ? '10px' : '12px',
+                    fontSize: `clamp(9px, 2.5vw, ${cellPx <= 26 ? '10px' : '12px'})`,
+                    lineHeight: 1,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     padding: 0,
                     userSelect: 'none',
+                    WebkitTouchCallout: 'none',
+                    touchAction: 'manipulation',
                   }}
                 >
                   {content}
@@ -209,7 +227,7 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
           className={`pixel-tab ${flagMode ? 'active' : ''}`}
           onClick={() => setFlagMode((f) => !f)}
         >
-          {flagMode ? '🚩 FLAG MODE: ON' : '⛏️ DIG MODE'}
+          {flagMode ? '\u{1F6A9} FLAG MODE: ON' : '\u26CF\uFE0F DIG MODE'}
         </button>
         <button className="pixel-tab" onClick={() => resetGame(difficulty)}>
           RESTART
@@ -220,7 +238,7 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
         <ResultModal
           type={status === 'WON' ? 'win' : 'lose'}
           title={status === 'WON' ? 'FIELD CLEARED!' : 'BOOM! GAME OVER'}
-          subtitle={`TIME: ${seconds}s • MODE: ${difficulty}`}
+          subtitle={`TIME: ${seconds}s \u2022 MODE: ${difficulty}`}
           accentColor="#22d3ee"
           onPlayAgain={() => resetGame(difficulty)}
         />

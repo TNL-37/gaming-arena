@@ -57,10 +57,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
 
   const startNewGame = useCallback(
     (nextMode = mode) => {
-      if (won || hasMadeMoveRef.current) {
-        if (onConsumeTicket && !onConsumeTicket()) return;
-        hasTicketRef.current = true;
-      }
+      hasTicketRef.current = false;
       hasMadeMoveRef.current = false;
 
       const data =
@@ -75,7 +72,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       setHintsLeft(MAX_HINTS);
       setWon(false);
     },
-    [mode, won, onConsumeTicket]
+    [mode]
   );
 
   const placeNumber = useCallback(
@@ -86,7 +83,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       if (board[r][c] === num) return false;
 
       if (!hasTicketRef.current) {
-        if (onConsumeTicket && !onConsumeTicket()) return false;
+        if (onConsumeTicket && !onConsumeTicket(mode.toLowerCase())) return false;
         hasTicketRef.current = true;
       }
       hasMadeMoveRef.current = true;
@@ -150,7 +147,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
             className={`pixel-tab ${mode === key ? 'active' : ''}`}
             onClick={() => startNewGame(key)}
           >
-            {key === 'DAILY' ? `★ DAILY (${dailyMeta.streak}🔥)` : key}
+            {key === 'DAILY' ? `\u2605 DAILY (${dailyMeta.streak}\u{1F525})` : key}
           </button>
         ))}
       </div>
@@ -159,10 +156,11 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
         style={{
           display: 'flex',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           width: '100%',
-          maxWidth: '378px',
+          maxWidth: '396px',
           fontFamily: 'var(--font-pixel)',
-          fontSize: '10px',
+          fontSize: 'clamp(8px, 2.2vw, 10px)',
           gap: '8px',
         }}
       >
@@ -176,7 +174,9 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(9, 40px)',
+          gridTemplateColumns: 'repeat(9, minmax(0, 1fr))',
+          width: '100%',
+          maxWidth: '396px',
           background: '#0b1021',
           border: '4px solid #a855f7',
         }}
@@ -202,17 +202,23 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
                 key={`${r}-${c}`}
                 onClick={() => setSelected([r, c])}
                 style={{
-                  width: '40px',
-                  height: '40px',
+                  width: '100%',
+                  aspectRatio: '1 / 1',
+                  minWidth: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                   background: bg,
                   color: isWrong ? '#f43f5e' : isGiven ? '#f8fafc' : '#22d3ee',
                   fontFamily: 'var(--font-pixel)',
-                  fontSize: '13px',
+                  fontSize: 'clamp(10px, 3.2vw, 14px)',
+                  lineHeight: 1,
                   border: '1px solid #263566',
                   borderRight: (c + 1) % 3 === 0 && c !== 8 ? '3px solid #a855f7' : '1px solid #263566',
                   borderBottom: (r + 1) % 3 === 0 && r !== 8 ? '3px solid #a855f7' : '1px solid #263566',
                   cursor: 'pointer',
                   padding: 0,
+                  touchAction: 'manipulation',
                 }}
               >
                 {val !== 0 ? val : ''}
@@ -222,18 +228,22 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', maxWidth: '378px' }}>
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', width: '100%', maxWidth: '396px' }}>
         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
           <button
             key={n}
             className="pixel-tab"
-            style={{ padding: '10px 12px' }}
+            style={{ minWidth: '36px', padding: 'clamp(8px, 2vw, 10px) clamp(10px, 2.6vw, 12px)', touchAction: 'manipulation' }}
             onClick={() => placeNumber(n)}
           >
             {n}
           </button>
         ))}
-        <button className="pixel-tab" onClick={() => placeNumber(0)}>
+        <button
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={() => placeNumber(0)}
+        >
           CLEAR
         </button>
         <button
@@ -244,6 +254,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
             color: hintsLeft > 0 ? '#facc15' : '#64748b',
             opacity: hintsLeft > 0 ? 1 : 0.5,
             cursor: hintsLeft > 0 ? 'pointer' : 'not-allowed',
+            touchAction: 'manipulation',
           }}
           onClick={handleHint}
         >
@@ -257,8 +268,8 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
           title={mode === 'DAILY' ? 'DAILY CHALLENGE CLEARED!' : 'PUZZLE SOLVED!'}
           subtitle={
             mode === 'DAILY'
-              ? `STREAK: ${dailyMeta.streak} DAY${dailyMeta.streak === 1 ? '' : 'S'} • MISTAKES: ${mistakes}`
-              : `MODE: ${mode} • MISTAKES: ${mistakes}`
+              ? `STREAK: ${dailyMeta.streak} DAY${dailyMeta.streak === 1 ? '' : 'S'} \u2022 MISTAKES: ${mistakes}`
+              : `MODE: ${mode} \u2022 MISTAKES: ${mistakes}`
           }
           accentColor="#a855f7"
           onPlayAgain={() => startNewGame(mode)}

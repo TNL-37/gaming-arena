@@ -8,18 +8,18 @@ import {
 } from './chessEngine';
 
 const PIECE_UNICODE = {
-  wp: '♙',
-  wn: '♘',
-  wb: '♗',
-  wr: '♖',
-  wq: '♕',
-  wk: '♔',
-  bp: '♟',
-  bn: '♞',
-  bb: '♝',
-  br: '♜',
-  bq: '♛',
-  bk: '♚',
+  wp: '\u2659',
+  wn: '\u2658',
+  wb: '\u2657',
+  wr: '\u2656',
+  wq: '\u2655',
+  wk: '\u2654',
+  bp: '\u265F',
+  bn: '\u265E',
+  bb: '\u265D',
+  br: '\u265C',
+  bq: '\u265B',
+  bk: '\u265A',
 };
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -47,7 +47,8 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   }, [chess, selectedSq, phase, isBotTurn]);
 
   const startGame = () => {
-    if (onConsumeTicket && !onConsumeTicket()) return;
+    const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
+    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
     const fresh = new Chess();
     setFen(fresh.fen());
     setSelectedSq(null);
@@ -138,7 +139,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
     setResult({
       isOver: true,
       winner,
-      reason: `${turn === 'w' ? 'WHITE' : 'BLACK'} RESIGNED — ${winner === 'w' ? 'WHITE' : 'BLACK'} WINS!`,
+      reason: `${turn === 'w' ? 'WHITE' : 'BLACK'} RESIGNED \u2014 ${winner === 'w' ? 'WHITE' : 'BLACK'} WINS!`,
     });
     setPhase('OVER');
     if (mode === 'bot') {
@@ -148,33 +149,39 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
 
   if (phase === 'SETUP') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px', width: '100%', maxWidth: '460px' }}>
-        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '14px', color: '#10b981' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%', maxWidth: '460px' }}>
+        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(12px, 3vw, 14px)', color: '#10b981', textAlign: 'center' }}>
           CHESS MATCH SETUP
         </h2>
 
-        <div style={{ display: 'flex', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
           <button
+            type="button"
             className={`pixel-tab ${mode === 'bot' ? 'active' : ''}`}
+            style={{ touchAction: 'manipulation' }}
             onClick={() => setMode('bot')}
           >
-            🤖 VS BOT
+            {'\u{1F916}'} VS BOT
           </button>
           <button
+            type="button"
             className={`pixel-tab ${mode === 'pvp' ? 'active' : ''}`}
+            style={{ touchAction: 'manipulation' }}
             onClick={() => setMode('pvp')}
           >
-            👥 2P PASS &amp; PLAY
+            {'\u{1F465}'} 2P PASS &amp; PLAY
           </button>
         </div>
 
         {mode === 'bot' && (
           <>
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
               {Object.entries(DIFFICULTY_LEVELS).map(([key, cfg]) => (
                 <button
                   key={key}
+                  type="button"
                   className={`pixel-tab ${difficulty === key ? 'active' : ''}`}
+                  style={{ touchAction: 'manipulation' }}
                   onClick={() => setDifficulty(key)}
                 >
                   {cfg.label}
@@ -182,24 +189,33 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
               ))}
             </div>
 
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
+                type="button"
                 className={`pixel-tab ${playerColor === 'w' ? 'active' : ''}`}
+                style={{ touchAction: 'manipulation' }}
                 onClick={() => setPlayerColor('w')}
               >
-                ♔ PLAY WHITE
+                {'\u2654'} PLAY WHITE
               </button>
               <button
+                type="button"
                 className={`pixel-tab ${playerColor === 'b' ? 'active' : ''}`}
+                style={{ touchAction: 'manipulation' }}
                 onClick={() => setPlayerColor('b')}
               >
-                ♚ PLAY BLACK
+                {'\u265A'} PLAY BLACK
               </button>
             </div>
           </>
         )}
 
-        <button className="pixel-btn" style={{ '--card-color': '#10b981' }} onClick={startGame}>
+        <button
+          type="button"
+          className="pixel-btn"
+          style={{ '--card-color': '#10b981', touchAction: 'manipulation' }}
+          onClick={startGame}
+        >
           START CHESS MATCH
         </button>
       </div>
@@ -212,25 +228,47 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
   const board = chess.board();
   const inCheck = chess.inCheck();
 
+  const modalType =
+    !result || result.winner === 'draw'
+      ? 'draw'
+      : mode === 'bot'
+        ? result.winner === playerColor
+          ? 'win'
+          : 'lose'
+        : 'win';
+
+  const modalTitle =
+    !result || result.winner === 'draw'
+      ? 'DRAW GAME!'
+      : result.reason.includes('RESIGNED')
+        ? 'GAME OVER'
+        : mode === 'bot'
+          ? result.winner === playerColor
+            ? 'CHECKMATE! YOU WIN!'
+            : 'CHECKMATE! YOU LOSE'
+          : 'CHECKMATE!';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
-      <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '11px', color: inCheck ? '#f43f5e' : '#10b981', textAlign: 'center' }}>
+      <div style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(9px, 2.5vw, 11px)', color: inCheck ? '#f43f5e' : '#10b981', textAlign: 'center', lineHeight: 1.4 }}>
         {botThinking
-          ? '🤖 BOT IS THINKING...'
+          ? '\u{1F916} BOT IS THINKING...'
           : inCheck
-          ? `⚠️ CHECK! ${turn === 'w' ? 'WHITE' : 'BLACK'} TO MOVE`
-          : `${turn === 'w' ? '♔ WHITE' : '♚ BLACK'}'S TURN`}
+            ? `\u26A0\uFE0F CHECK! ${turn === 'w' ? 'WHITE' : 'BLACK'} TO MOVE`
+            : `${turn === 'w' ? '\u2654 WHITE' : '\u265A BLACK'}'S TURN`}
       </div>
 
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(8, 48px)',
-          gridTemplateRows: 'repeat(8, 48px)',
+          gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
+          gridTemplateRows: 'repeat(8, minmax(0, 1fr))',
+          width: '100%',
+          maxWidth: '460px',
+          aspectRatio: '1 / 1',
           border: '4px solid #10b981',
           boxShadow: '0 8px 0 rgba(0,0,0,0.55)',
-          maxWidth: '100%',
-          overflowX: 'auto',
+          touchAction: 'manipulation',
         }}
       >
         {rows.map((r) =>
@@ -252,11 +290,14 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
             return (
               <button
                 key={sq}
+                type="button"
                 onClick={() => handleSquareClick(sq)}
                 aria-label={sq}
                 style={{
-                  width: '48px',
-                  height: '48px',
+                  width: '100%',
+                  height: '100%',
+                  minWidth: 0,
+                  minHeight: 0,
                   background: bg,
                   border: 'none',
                   position: 'relative',
@@ -265,13 +306,18 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
                   justifyContent: 'center',
                   cursor: phase === 'PLAYING' && !isBotTurn ? 'pointer' : 'default',
                   padding: 0,
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                  touchAction: 'manipulation',
+                  WebkitTapHighlightColor: 'transparent',
                 }}
               >
                 {piece && (
                   <span
                     style={{
-                      fontSize: '32px',
+                      fontSize: 'clamp(22px, 8.2vw, 38px)',
                       lineHeight: 1,
+                      pointerEvents: 'none',
                       color: piece.color === 'w' ? '#ffffff' : '#0f172a',
                       textShadow:
                         piece.color === 'w'
@@ -286,11 +332,12 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
                 {isLegal && !piece && (
                   <span
                     style={{
-                      width: '12px',
-                      height: '12px',
+                      width: '26%',
+                      height: '26%',
                       borderRadius: '50%',
                       background: 'rgba(16, 185, 129, 0.75)',
                       position: 'absolute',
+                      pointerEvents: 'none',
                     }}
                   />
                 )}
@@ -299,7 +346,7 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
                   <span
                     style={{
                       position: 'absolute',
-                      inset: '3px',
+                      inset: '6%',
                       border: '3px solid #10b981',
                       borderRadius: '50%',
                       pointerEvents: 'none',
@@ -312,14 +359,31 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
-        <button className="pixel-tab" onClick={handleUndo} disabled={history.length === 0 || botThinking}>
-          ↩ UNDO
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={handleUndo}
+          disabled={history.length === 0 || botThinking}
+        >
+          {'\u21A9'} UNDO
         </button>
-        <button className="pixel-tab" onClick={handleResign} disabled={phase !== 'PLAYING'}>
-          🏳️ RESIGN
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={handleResign}
+          disabled={phase !== 'PLAYING'}
+        >
+          {'\u{1F3F3}\uFE0F'} RESIGN
         </button>
-        <button className="pixel-tab" onClick={() => setPhase('SETUP')}>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={() => setPhase('SETUP')}
+        >
           CHANGE MODE
         </button>
       </div>
@@ -327,12 +391,12 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
       {history.length > 0 && (
         <div
           style={{
-            maxWidth: '384px',
+            maxWidth: '460px',
             width: '100%',
             background: '#0b1021',
             border: '2px solid #334155',
             padding: '8px 10px',
-            fontSize: '14px',
+            fontSize: 'clamp(14px, 3vw, 16px)',
             color: '#cbd5e1',
             maxHeight: '72px',
             overflowY: 'auto',
@@ -349,9 +413,8 @@ export default function ChessGame({ onMatchEnd, onConsumeTicket }) {
 
       {phase === 'OVER' && result && (
         <ResultModal
-          type="single"
-          won={mode === 'bot' ? result.winner === playerColor : result.winner !== 'draw'}
-          title={result.winner === 'draw' ? 'DRAW GAME!' : 'CHECKMATE!'}
+          type={modalType}
+          title={modalTitle}
           subtitle={result.reason}
           accentColor="#10b981"
           onPlayAgain={startGame}

@@ -23,12 +23,16 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   const [turnIdx, setTurnIdx] = useState(0);
 
   const startGame = () => {
-    if (onConsumeTicket && !onConsumeTicket()) return;
     const active = configs.slice(0, playerCount).map((p, i) => ({
       ...p,
       name: p.name.trim() || `PLAYER ${i + 1}`,
       score: 0,
     }));
+    const humanCount = active.filter((p) => !p.isBot).length;
+    const botCount = active.filter((p) => p.isBot).length;
+    const matchMode =
+      humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
+    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
     setPlayers(active);
     setBoard(createBoardState(gridSize));
     setTurnIdx(0);
@@ -73,7 +77,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   if (phase === 'SETUP') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%', maxWidth: '500px' }}>
-        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '14px', color: '#ec4899' }}>
+        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(12px, 3vw, 14px)', color: '#ec4899', textAlign: 'center' }}>
           DOTS &amp; BOXES SETUP
         </h2>
 
@@ -81,7 +85,9 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
           {[2, 3, 4].map((cnt) => (
             <button
               key={cnt}
+              type="button"
               className={`pixel-tab ${playerCount === cnt ? 'active' : ''}`}
+              style={{ touchAction: 'manipulation' }}
               onClick={() => setPlayerCount(cnt)}
             >
               {cnt} PLAYERS
@@ -93,7 +99,9 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
           {BOARD_SIZES.map((opt, idx) => (
             <button
               key={opt.size}
+              type="button"
               className={`pixel-tab ${sizeIdx === idx ? 'active' : ''}`}
+              style={{ touchAction: 'manipulation' }}
               onClick={() => setSizeIdx(idx)}
             >
               {opt.label}
@@ -108,13 +116,14 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '10px',
+                flexWrap: 'wrap',
+                gap: '8px',
                 background: '#0b1021',
                 border: `3px solid ${cfg.color}`,
                 padding: '10px',
               }}
             >
-              <span style={{ width: '16px', height: '16px', background: cfg.color }} />
+              <span style={{ width: '14px', height: '14px', background: cfg.color, flexShrink: 0 }} />
               <input
                 value={cfg.name}
                 maxLength={12}
@@ -125,6 +134,7 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
                 }
                 style={{
                   flex: 1,
+                  minWidth: '100px',
                   background: '#131b36',
                   color: '#fff',
                   border: '2px solid #334a8a',
@@ -134,21 +144,27 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
                 }}
               />
               <button
+                type="button"
                 className={`pixel-tab ${cfg.isBot ? 'active' : ''}`}
-                style={{ padding: '8px 10px' }}
+                style={{ padding: '8px 10px', touchAction: 'manipulation' }}
                 onClick={() =>
                   setConfigs((prev) =>
                     prev.map((c, i) => (i === idx ? { ...c, isBot: !c.isBot } : c))
                   )
                 }
               >
-                {cfg.isBot ? '🤖 BOT' : '👤 HUMAN'}
+                {cfg.isBot ? '\u{1F916} BOT' : '\u{1F464} HUMAN'}
               </button>
             </div>
           ))}
         </div>
 
-        <button className="pixel-btn" style={{ '--card-color': '#ec4899' }} onClick={startGame}>
+        <button
+          type="button"
+          className="pixel-btn"
+          style={{ '--card-color': '#ec4899', touchAction: 'manipulation' }}
+          onClick={startGame}
+        >
           START MATCH
         </button>
       </div>
@@ -160,19 +176,25 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
   const rankings = getDotsRankings(players);
   const isTie = rankings.length > 1 && rankings[0].detail === rankings[1].detail;
 
+  const dotTrack = `clamp(8px, 3vw, ${dotPx}px)`;
+  const gridTrack = Array.from({ length: gridSize * 2 + 1 }, (_, i) =>
+    i % 2 === 0 ? dotTrack : 'minmax(0, 1fr)'
+  ).join(' ');
+  const maxBoardPx = gridSize * boxPx + (gridSize + 1) * dotPx + 28;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%' }}>
-      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
         {players.map((p, idx) => (
           <div
             key={idx}
             style={{
-              padding: '8px 14px',
+              padding: '8px 12px',
               background: '#0b1021',
               border: `3px solid ${p.color}`,
               boxShadow: idx === turnIdx && phase === 'PLAYING' ? `0 0 12px ${p.color}` : 'none',
               fontFamily: 'var(--font-pixel)',
-              fontSize: '10px',
+              fontSize: 'clamp(8px, 2.3vw, 10px)',
               color: p.color,
             }}
           >
@@ -182,104 +204,183 @@ export default function DotsAndBoxesGame({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       {phase === 'PLAYING' && (
-        <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '11px', color: currentPlayer.color }}>
-          {currentPlayer.isBot ? `🤖 ${currentPlayer.name} THINKING...` : `${currentPlayer.name}'S TURN`}
+        <div style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(9px, 2.5vw, 11px)', color: currentPlayer.color, textAlign: 'center' }}>
+          {currentPlayer.isBot ? `\u{1F916} ${currentPlayer.name} THINKING...` : `${currentPlayer.name}'S TURN`}
         </div>
       )}
 
-      <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
-        <div style={{ background: '#0b1021', border: '4px solid #ec4899', padding: '14px', display: 'inline-block' }}>
-          {Array.from({ length: gridSize * 2 + 1 }).map((_, rowIdx) => {
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: gridTrack,
+          gridTemplateRows: gridTrack,
+          width: '100%',
+          maxWidth: `${maxBoardPx}px`,
+          aspectRatio: '1 / 1',
+          background: '#0b1021',
+          border: '4px solid #ec4899',
+          padding: 'clamp(10px, 3vw, 14px)',
+          touchAction: 'manipulation',
+        }}
+      >
+        {Array.from({ length: gridSize * 2 + 1 }).map((_, rowIdx) =>
+          Array.from({ length: gridSize * 2 + 1 }).map((__, colIdx) => {
             const isDotRow = rowIdx % 2 === 0;
+            const isDotCol = colIdx % 2 === 0;
             const r = Math.floor(rowIdx / 2);
+            const c = Math.floor(colIdx / 2);
 
-            return (
-              <div key={rowIdx} style={{ display: 'flex', alignItems: 'center' }}>
-                {Array.from({ length: gridSize * 2 + 1 }).map((__, colIdx) => {
-                  const isDotCol = colIdx % 2 === 0;
-                  const c = Math.floor(colIdx / 2);
+            if (isDotRow && isDotCol) {
+              return (
+                <div
+                  key={`${rowIdx}-${colIdx}`}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    borderRadius: '50%',
+                    background: '#f8fafc',
+                    position: 'relative',
+                    zIndex: 1,
+                  }}
+                />
+              );
+            }
 
-                  if (isDotRow && isDotCol) {
-                    return (
-                      <div
-                        key={colIdx}
-                        style={{
-                          width: `${dotPx}px`,
-                          height: `${dotPx}px`,
-                          borderRadius: '50%',
-                          background: '#f8fafc',
-                        }}
-                      />
-                    );
-                  }
-
-                  if (isDotRow && !isDotCol) {
-                    const owner = board.hLines[r][c];
-                    return (
-                      <button
-                        key={colIdx}
-                        disabled={owner !== null || currentPlayer.isBot || phase !== 'PLAYING'}
-                        onClick={() => applyMove('h', r, c)}
-                        style={{
-                          width: `${boxPx}px`,
-                          height: `${dotPx}px`,
-                          background: owner !== null ? players[owner].color : '#1e2a54',
-                          border: 'none',
-                          cursor: owner === null && !currentPlayer.isBot ? 'pointer' : 'default',
-                        }}
-                      />
-                    );
-                  }
-
-                  if (!isDotRow && isDotCol) {
-                    const owner = board.vLines[r][c];
-                    return (
-                      <button
-                        key={colIdx}
-                        disabled={owner !== null || currentPlayer.isBot || phase !== 'PLAYING'}
-                        onClick={() => applyMove('v', r, c)}
-                        style={{
-                          width: `${dotPx}px`,
-                          height: `${boxPx}px`,
-                          background: owner !== null ? players[owner].color : '#1e2a54',
-                          border: 'none',
-                          cursor: owner === null && !currentPlayer.isBot ? 'pointer' : 'default',
-                        }}
-                      />
-                    );
-                  }
-
-                  const boxOwner = board.boxes[r][c];
-                  return (
-                    <div
-                      key={colIdx}
+            if (isDotRow && !isDotCol) {
+              const owner = board.hLines[r][c];
+              const canTap = owner === null && !currentPlayer.isBot && phase === 'PLAYING';
+              return (
+                <button
+                  key={`${rowIdx}-${colIdx}`}
+                  type="button"
+                  aria-label={`Horizontal line ${r}-${c}`}
+                  disabled={!canTap}
+                  onClick={() => applyMove('h', r, c)}
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    height: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    cursor: canTap ? 'pointer' : 'default',
+                    touchAction: 'manipulation',
+                    WebkitTapHighlightColor: 'transparent',
+                    overflow: 'visible',
+                  }}
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background: owner !== null ? players[owner].color : '#1e2a54',
+                      borderRadius: '2px',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  {canTap && (
+                    <span
                       style={{
-                        width: `${boxPx}px`,
-                        height: `${boxPx}px`,
-                        background: boxOwner !== null ? `${players[boxOwner].color}44` : 'transparent',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontFamily: 'var(--font-pixel)',
-                        fontSize: boxPx <= 30 ? '9px' : '11px',
-                        color: boxOwner !== null ? players[boxOwner].color : 'transparent',
+                        position: 'absolute',
+                        top: '-10px',
+                        bottom: '-10px',
+                        left: '6px',
+                        right: '6px',
+                        zIndex: 3,
                       }}
-                    >
-                      {boxOwner !== null ? players[boxOwner].name.slice(0, 2) : ''}
-                    </div>
-                  );
-                })}
+                    />
+                  )}
+                </button>
+              );
+            }
+
+            if (!isDotRow && isDotCol) {
+              const owner = board.vLines[r][c];
+              const canTap = owner === null && !currentPlayer.isBot && phase === 'PLAYING';
+              return (
+                <button
+                  key={`${rowIdx}-${colIdx}`}
+                  type="button"
+                  aria-label={`Vertical line ${r}-${c}`}
+                  disabled={!canTap}
+                  onClick={() => applyMove('v', r, c)}
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    height: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: 0,
+                    cursor: canTap ? 'pointer' : 'default',
+                    touchAction: 'manipulation',
+                    WebkitTapHighlightColor: 'transparent',
+                    overflow: 'visible',
+                  }}
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      background: owner !== null ? players[owner].color : '#1e2a54',
+                      borderRadius: '2px',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  {canTap && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: '-10px',
+                        right: '-10px',
+                        top: '6px',
+                        bottom: '6px',
+                        zIndex: 3,
+                      }}
+                    />
+                  )}
+                </button>
+              );
+            }
+
+            const boxOwner = board.boxes[r][c];
+            return (
+              <div
+                key={`${rowIdx}-${colIdx}`}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  background: boxOwner !== null ? `${players[boxOwner].color}44` : 'transparent',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                  fontFamily: 'var(--font-pixel)',
+                  fontSize: 'clamp(7px, 2.2vw, 11px)',
+                  color: boxOwner !== null ? players[boxOwner].color : 'transparent',
+                }}
+              >
+                {boxOwner !== null ? players[boxOwner].name.slice(0, 2) : ''}
               </div>
             );
-          })}
-        </div>
+          })
+        )}
       </div>
 
-      <div style={{ display: 'flex', gap: '12px' }}>
-        <button className="pixel-tab" onClick={startGame}>
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={startGame}
+        >
           PLAY AGAIN
         </button>
-        <button className="pixel-tab" onClick={() => setPhase('SETUP')}>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={() => setPhase('SETUP')}
+        >
           CHANGE SETUP
         </button>
       </div>

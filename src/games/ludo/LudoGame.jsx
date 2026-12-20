@@ -26,24 +26,27 @@ function DiceFace({ value, rolling, color, onClick, disabled }) {
 
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       title={disabled ? '' : 'Click to roll dice'}
       style={{
-        width: '68px',
-        height: '68px',
+        width: 'clamp(54px, 15vw, 68px)',
+        height: 'clamp(54px, 15vw, 68px)',
         background: '#f8fafc',
         border: `4px solid ${color}`,
         boxShadow: rolling
           ? `0 0 18px ${color}`
           : '0 5px 0 rgba(0,0,0,0.6), inset -3px -3px 0 #cbd5e1',
         borderRadius: '10px',
-        padding: '10px',
+        padding: 'clamp(7px, 2vw, 10px)',
         display: 'grid',
         gridTemplateColumns: 'repeat(3, 1fr)',
         gridTemplateRows: 'repeat(3, 1fr)',
-        gap: '4px',
+        gap: '3px',
         cursor: disabled ? 'default' : 'pointer',
+        touchAction: 'manipulation',
+        WebkitTapHighlightColor: 'transparent',
         animation: rolling ? 'ludoDiceShake 0.14s infinite' : 'none',
       }}
     >
@@ -86,10 +89,15 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
   const [message, setMessage] = useState('');
 
   const timersRef = useRef([]);
+  const rollIntervalRef = useRef(null);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current = [];
+    if (rollIntervalRef.current) {
+      clearInterval(rollIntervalRef.current);
+      rollIntervalRef.current = null;
+    }
   }, []);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
@@ -98,8 +106,6 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
     playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
 
   const startGame = () => {
-    if (onConsumeTicket && !onConsumeTicket()) return;
-    clearTimers();
     const initialized = activeSlots.map((slotId) => {
       const cfg = configs[slotId];
       return {
@@ -108,6 +114,12 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
         tokens: [-1, -1, -1, -1],
       };
     });
+    const humanCount = initialized.filter((p) => !p.isBot).length;
+    const botCount = initialized.filter((p) => p.isBot).length;
+    const matchMode =
+      humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
+    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
+    clearTimers();
     setPlayers(initialized);
     setTurnIdx(0);
     setDice(null);
@@ -116,7 +128,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
     setIsAnimating(false);
     setHomeBurst(null);
     setEventBanner('');
-    setMessage(`${initialized[0].name}'S TURN — ROLL THE DICE!`);
+    setMessage(`${initialized[0].name}'S TURN \u2014 ROLL THE DICE!`);
     setPhase('PLAYING');
   };
 
@@ -129,7 +141,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
         const nextIdx = (turnIdx + 1) % nextPlayers.length;
         setTurnIdx(nextIdx);
         setDice(null);
-        setMessage(`${nextPlayers[nextIdx].name}'S TURN — ROLL THE DICE!`);
+        setMessage(`${nextPlayers[nextIdx].name}'S TURN \u2014 ROLL THE DICE!`);
       }
     },
     [turnIdx]
@@ -166,21 +178,21 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
 
           if (reachedHome) {
             setHomeBurst(current.color);
-            setEventBanner(`🏠 ${current.name} REACHED HOME!`);
+            setEventBanner(`\u{1F3E0} ${current.name} REACHED HOME!`);
             const bt = setTimeout(() => {
               setHomeBurst(null);
               setEventBanner('');
             }, 1300);
             timersRef.current.push(bt);
           } else if (captured) {
-            setEventBanner(`💥 ${current.name} CUT ${capturedNames.join(', ')}!`);
+            setEventBanner(`\u{1F4A5} ${current.name} CUT ${capturedNames.join(', ')}!`);
             const ct = setTimeout(() => setEventBanner(''), 1300);
             timersRef.current.push(ct);
           }
 
           if (won) {
             setPhase('OVER');
-            setMessage(`🏆 ${nextPlayers[turnIdx].name} WINS!`);
+            setMessage(`\u{1F3C6} ${nextPlayers[turnIdx].name} WINS!`);
             const humanWon = !nextPlayers[turnIdx].isBot;
             onMatchEnd?.(humanWon);
             return;
@@ -204,18 +216,20 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
     setMessage(`${current.name} IS ROLLING...`);
 
     let ticks = 0;
-    const animInterval = setInterval(() => {
+    if (rollIntervalRef.current) clearInterval(rollIntervalRef.current);
+    rollIntervalRef.current = setInterval(() => {
       setDisplayDice(Math.floor(Math.random() * 6) + 1);
       ticks++;
       if (ticks >= 7) {
-        clearInterval(animInterval);
+        clearInterval(rollIntervalRef.current);
+        rollIntervalRef.current = null;
         setDisplayDice(finalRoll);
         setIsRolling(false);
         setDice(finalRoll);
 
         const movable = getMovableTokens(current.tokens, finalRoll);
         if (movable.length === 0) {
-          setMessage(`${current.name} ROLLED ${finalRoll} — NO MOVES!`);
+          setMessage(`${current.name} ROLLED ${finalRoll} \u2014 NO MOVES!`);
           const t = setTimeout(() => advanceTurn(players, false), 700);
           timersRef.current.push(t);
         } else if (movable.length === 1 && !current.isBot) {
@@ -223,7 +237,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
           const t = setTimeout(() => moveToken(movable[0], finalRoll), 300);
           timersRef.current.push(t);
         } else {
-          setMessage(`${current.name} ROLLED ${finalRoll} — PICK A TOKEN`);
+          setMessage(`${current.name} ROLLED ${finalRoll} \u2014 TAP A TOKEN`);
         }
       }
     }, 70);
@@ -251,22 +265,24 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
 
   if (phase === 'SETUP') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px', width: '100%', maxWidth: '480px' }}>
-        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '14px', color: '#3b82f6' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%', maxWidth: '480px' }}>
+        <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(12px, 3vw, 14px)', color: '#3b82f6', textAlign: 'center' }}>
           LUDO MATCH SETUP
         </h2>
-        <div style={{ display: 'flex', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
           {[2, 3, 4].map((cnt) => (
             <button
               key={cnt}
+              type="button"
               className={`pixel-tab ${playerCount === cnt ? 'active' : ''}`}
+              style={{ touchAction: 'manipulation' }}
               onClick={() => setPlayerCount(cnt)}
             >
               {cnt} PLAYERS
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', width: '100%' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
           {activeSlots.map((slotId) => {
             const cfg = configs[slotId];
             return (
@@ -275,13 +291,14 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '10px',
+                  flexWrap: 'wrap',
+                  gap: '8px',
                   background: '#0b1021',
                   border: `3px solid ${cfg.color}`,
                   padding: '10px',
                 }}
               >
-                <span style={{ width: '16px', height: '16px', background: cfg.color, display: 'inline-block' }} />
+                <span style={{ width: '14px', height: '14px', background: cfg.color, display: 'inline-block', flexShrink: 0 }} />
                 <input
                   value={cfg.name}
                   maxLength={12}
@@ -292,6 +309,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
                   }
                   style={{
                     flex: 1,
+                    minWidth: '100px',
                     background: '#131b36',
                     color: '#fff',
                     border: '2px solid #334a8a',
@@ -301,21 +319,27 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
                   }}
                 />
                 <button
+                  type="button"
                   className={`pixel-tab ${cfg.isBot ? 'active' : ''}`}
-                  style={{ padding: '8px 10px' }}
+                  style={{ padding: '8px 10px', touchAction: 'manipulation' }}
                   onClick={() =>
                     setConfigs((prev) =>
                       prev.map((c, i) => (i === slotId ? { ...c, isBot: !c.isBot } : c))
                     )
                   }
                 >
-                  {cfg.isBot ? '🤖 BOT' : '👤 HUMAN'}
+                  {cfg.isBot ? '\u{1F916} BOT' : '\u{1F464} HUMAN'}
                 </button>
               </div>
             );
           })}
         </div>
-        <button className="pixel-btn" style={{ '--card-color': '#3b82f6' }} onClick={startGame}>
+        <button
+          type="button"
+          className="pixel-btn"
+          style={{ '--card-color': '#3b82f6', touchAction: 'manipulation' }}
+          onClick={startGame}
+        >
           START LUDO MATCH
         </button>
       </div>
@@ -357,7 +381,7 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
         }
       `}</style>
 
-      <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '11px', color: currentPlayer.color, textAlign: 'center' }}>
+      <div style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(9px, 2.5vw, 11px)', color: currentPlayer.color, textAlign: 'center', lineHeight: 1.4 }}>
         {message}
       </div>
 
@@ -365,11 +389,12 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
         <div
           style={{
             fontFamily: 'var(--font-pixel)',
-            fontSize: '11px',
+            fontSize: 'clamp(9px, 2.4vw, 11px)',
             color: '#0f172a',
             background: '#facc15',
             padding: '6px 12px',
             border: '2px solid #000',
+            textAlign: 'center',
           }}
         >
           {eventBanner}
@@ -379,12 +404,14 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(15, 28px)',
-          gridTemplateRows: 'repeat(15, 28px)',
+          gridTemplateColumns: 'repeat(15, minmax(0, 1fr))',
+          gridTemplateRows: 'repeat(15, minmax(0, 1fr))',
+          width: '100%',
+          maxWidth: '480px',
+          aspectRatio: '1 / 1',
           background: '#0b1021',
           border: '4px solid #3b82f6',
-          maxWidth: '100%',
-          overflowX: 'auto',
+          touchAction: 'manipulation',
         }}
       >
         {Array.from({ length: 15 }).map((_, r) =>
@@ -409,42 +436,58 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
 
             const cellTokens = tokenMap[key] || [];
             const isStacked = cellTokens.length > 1;
-            const tokenSize = cellTokens.length === 1 ? 18 : cellTokens.length <= 4 ? 11 : 9;
+            const movableInCell =
+              phase === 'PLAYING' && !currentPlayer.isBot && !isRolling && !isAnimating
+                ? cellTokens.filter((tok) => tok.pIdx === turnIdx && movable.includes(tok.tIdx))
+                : [];
+            const cellHasMovable = movableInCell.length > 0;
 
             return (
               <div
                 key={key}
+                onClick={() => {
+                  if (cellHasMovable) moveToken(movableInCell[0].tIdx, dice);
+                }}
                 style={{
-                  width: '28px',
-                  height: '28px',
+                  width: '100%',
+                  height: '100%',
+                  minWidth: 0,
+                  minHeight: 0,
                   background: isCenterHome && homeBurst ? homeBurst : bg,
-                  border: isSafe ? '1px solid #facc15' : '1px solid #1e2a54',
+                  border: cellHasMovable
+                    ? '1.5px solid #fff'
+                    : isSafe
+                      ? '1px solid #facc15'
+                      : '1px solid #1e2a54',
                   display: isStacked ? 'grid' : 'flex',
-                  gridTemplateColumns: isStacked ? 'repeat(2, 1fr)' : undefined,
+                  gridTemplateColumns: isStacked ? 'repeat(2, minmax(0, 1fr))' : undefined,
                   placeItems: 'center',
                   alignItems: 'center',
                   justifyContent: 'center',
                   position: 'relative',
                   padding: isStacked ? '1px' : 0,
                   gap: isStacked ? '1px' : 0,
+                  cursor: cellHasMovable ? 'pointer' : 'default',
+                  touchAction: 'manipulation',
+                  WebkitTapHighlightColor: 'transparent',
                   animation: isCenterHome && homeBurst ? 'ludoHomePulse 0.6s ease-in-out 2' : 'none',
                 }}
               >
                 {isSafe && cellTokens.length === 0 && (
                   <span
                     style={{
-                      fontSize: '13px',
+                      fontSize: 'clamp(8px, 2.8vw, 13px)',
                       color: startColor || '#facc15',
                       lineHeight: 1,
                       pointerEvents: 'none',
                     }}
                   >
-                    ★
+                    {'\u2605'}
                   </span>
                 )}
                 {isCenterHome && cellTokens.length === 0 && (
-                  <span style={{ fontSize: '13px', lineHeight: 1, pointerEvents: 'none' }}>
-                    🏆
+                  <span style={{ fontSize: 'clamp(8px, 2.8vw, 13px)', lineHeight: 1, pointerEvents: 'none' }}>
+                    {'\u{1F3C6}'}
                   </span>
                 )}
 
@@ -461,17 +504,24 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
                   return (
                     <button
                       key={`${tok.pIdx}-${tok.tIdx}`}
-                      onClick={() => canClick && moveToken(tok.tIdx, dice)}
-                      title={`Player ${tok.pIdx + 1} Token ${tok.tIdx + 1}`}
+                      type="button"
+                      onClick={(e) => {
+                        if (canClick) {
+                          e.stopPropagation();
+                          moveToken(tok.tIdx, dice);
+                        }
+                      }}
+                      aria-label={`Player ${tok.pIdx + 1} Token ${tok.tIdx + 1}`}
                       style={{
-                        width: `${tokenSize}px`,
-                        height: `${tokenSize}px`,
+                        width: isStacked ? '86%' : '70%',
+                        aspectRatio: '1 / 1',
                         borderRadius: '50%',
                         background: tok.color,
                         border: canClick ? '2px solid #fff' : '1.5px solid #000',
                         boxShadow: canClick ? '0 0 8px #fff' : 'none',
                         cursor: canClick ? 'pointer' : 'default',
                         padding: 0,
+                        touchAction: 'manipulation',
                         animation: canClick ? 'ludoTokenPulse 0.7s infinite' : 'none',
                       }}
                     />
@@ -483,9 +533,9 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '18px', flexWrap: 'wrap', justifyContent: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', justifyContent: 'center' }}>
         {phase === 'PLAYING' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
             <DiceFace
               value={displayDice}
               rolling={isRolling}
@@ -494,24 +544,30 @@ export default function LudoGame({ onMatchEnd, onConsumeTicket }) {
               onClick={handleRoll}
             />
             <button
+              type="button"
               className="pixel-btn"
-              style={{ width: 'auto', '--card-color': currentPlayer.color }}
+              style={{ width: 'auto', '--card-color': currentPlayer.color, touchAction: 'manipulation' }}
               disabled={dice !== null || isRolling || isAnimating || currentPlayer.isBot}
               onClick={handleRoll}
             >
               {isRolling
                 ? 'ROLLING...'
                 : isAnimating
-                ? 'MOVING...'
-                : currentPlayer.isBot
-                ? 'BOT TURN'
-                : dice
-                ? 'PICK TOKEN'
-                : 'ROLL DICE'}
+                  ? 'MOVING...'
+                  : currentPlayer.isBot
+                    ? 'BOT TURN'
+                    : dice
+                      ? 'TAP TOKEN'
+                      : 'ROLL DICE'}
             </button>
           </div>
         )}
-        <button className="pixel-tab" onClick={() => setPhase('SETUP')}>
+        <button
+          type="button"
+          className="pixel-tab"
+          style={{ touchAction: 'manipulation' }}
+          onClick={() => setPhase('SETUP')}
+        >
           CHANGE PLAYERS
         </button>
       </div>

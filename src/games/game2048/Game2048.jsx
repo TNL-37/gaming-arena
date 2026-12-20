@@ -46,11 +46,11 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
   useEffect(() => {
     if (didConsumeInitialRef.current) return;
     didConsumeInitialRef.current = true;
-    onConsumeTicket?.();
+    onConsumeTicket?.('default');
   }, [onConsumeTicket]);
 
   const resetGame = useCallback(() => {
-    if (onConsumeTicket && !onConsumeTicket()) return;
+    if (onConsumeTicket && !onConsumeTicket('default')) return;
     setBoard(initBoard());
     setScore(0);
     setStatus('PLAYING');
@@ -81,11 +81,11 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
 
       if (!keepPlaying && has2048(withNewTile)) {
         setStatus('WON');
-        onMatchEnd?.(true);
+        onMatchEnd?.(true, nextScore);
       } else if (!canMove(withNewTile)) {
         setStatus('OVER');
         if (!keepPlaying) {
-          onMatchEnd?.(false);
+          onMatchEnd?.(false, nextScore);
         }
       }
     },
@@ -132,10 +132,12 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
         style={{
           display: 'flex',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '8px',
           width: '100%',
           maxWidth: '380px',
           fontFamily: 'var(--font-pixel)',
-          fontSize: '11px',
+          fontSize: 'clamp(9px, 2.5vw, 11px)',
         }}
       >
         <span style={{ color: '#f43f5e' }}>SCORE: {score}</span>
@@ -148,11 +150,11 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
         style={{
           position: 'relative',
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: '10px',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gap: 'clamp(6px, 2vw, 10px)',
           background: '#0b1021',
           border: '4px solid #f43f5e',
-          padding: '12px',
+          padding: 'clamp(6px, 2.5vw, 12px)',
           width: '100%',
           maxWidth: '380px',
           aspectRatio: '1 / 1',
@@ -171,8 +173,16 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
+                minWidth: 0,
+                minHeight: 0,
+                overflow: 'hidden',
                 fontFamily: 'var(--font-pixel)',
-                fontSize: val >= 1024 ? '14px' : val >= 128 ? '17px' : '20px',
+                fontSize:
+                  val >= 1024
+                    ? 'clamp(9px, 3vw, 14px)'
+                    : val >= 128
+                      ? 'clamp(11px, 3.8vw, 17px)'
+                      : 'clamp(14px, 4.5vw, 20px)',
                 userSelect: 'none',
               }}
             >
@@ -188,11 +198,35 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 52px)', gap: '6px' }}>
         <div />
-        <button className="pixel-tab" onClick={() => handleMove('up')}>▲</button>
+        <button
+          className="pixel-tab"
+          style={{ padding: '10px 0', minHeight: '44px', touchAction: 'manipulation' }}
+          onClick={() => handleMove('up')}
+        >
+          {'\u25B2'}
+        </button>
         <div />
-        <button className="pixel-tab" onClick={() => handleMove('left')}>◀</button>
-        <button className="pixel-tab" onClick={() => handleMove('down')}>▼</button>
-        <button className="pixel-tab" onClick={() => handleMove('right')}>▶</button>
+        <button
+          className="pixel-tab"
+          style={{ padding: '10px 0', minHeight: '44px', touchAction: 'manipulation' }}
+          onClick={() => handleMove('left')}
+        >
+          {'\u25C0'}
+        </button>
+        <button
+          className="pixel-tab"
+          style={{ padding: '10px 0', minHeight: '44px', touchAction: 'manipulation' }}
+          onClick={() => handleMove('down')}
+        >
+          {'\u25BC'}
+        </button>
+        <button
+          className="pixel-tab"
+          style={{ padding: '10px 0', minHeight: '44px', touchAction: 'manipulation' }}
+          onClick={() => handleMove('right')}
+        >
+          {'\u25B6'}
+        </button>
       </div>
 
       {status === 'WON' && (
@@ -214,7 +248,7 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
         <ResultModal
           type="lose"
           title="GAME OVER"
-          subtitle={`FINAL SCORE: ${score} • BEST: ${highScore}`}
+          subtitle={`FINAL SCORE: ${score} \u2022 BEST: ${highScore}`}
           accentColor="#f43f5e"
           onPlayAgain={resetGame}
         />
