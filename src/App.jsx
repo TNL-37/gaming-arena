@@ -509,9 +509,9 @@ function HowCoinsModal({
         <h3 className="modal-section-title">WAYS TO EARN COINS</h3>
         <ul className="modal-list">
           <li>
-            <strong>Free Auto-Refill:</strong> Anytime you have fewer than{' '}
-            {MAX_COINS.toLocaleString()} coins, you automatically get +{REFILL_AMOUNT}{' '}
-            coins every {refillMinutes} minutes until you reach{' '}
+            <strong>Free Auto-Refill:</strong> Anytime you fall below{' '}
+            {MAX_COINS.toLocaleString()} coins, coins regenerate at a fixed rate of +
+            {REFILL_AMOUNT} every {refillMinutes} minutes until you reach{' '}
             {MAX_COINS.toLocaleString()}.
           </li>
           <li>
@@ -524,9 +524,10 @@ function HowCoinsModal({
             5-win streak or higher. Streaks multiply coins only, not trophies.
           </li>
           <li>
-            <strong>Earn Past the Cap:</strong> Free refills stop at{' '}
-            {MAX_COINS.toLocaleString()}, but win payouts can stack your balance up
-            to {HARD_MAX_COINS.toLocaleString()} coins.
+            <strong>Max Balance Limit:</strong> The maximum balance you can hold is{' '}
+            {HARD_MAX_COINS.toLocaleString()} coins. Auto-refill stops at{' '}
+            {MAX_COINS.toLocaleString()}, while win payouts and bonuses can stack your
+            balance up to {HARD_MAX_COINS.toLocaleString()}.
           </li>
         </ul>
 
@@ -1573,6 +1574,7 @@ export default function App() {
   } = useAuth();
 
   const [showRenameModal, setShowRenameModal] = useState(false);
+  const [newUserBonusNotice, setNewUserBonusNotice] = useState(null);
   const isCloudMode = Boolean(cloudConfigured && user && profile);
 
   const refreshActiveRooms = useCallback(async () => {
@@ -1666,6 +1668,23 @@ export default function App() {
     return () => clearTimeout(id);
   }, [dailyBonusNotice, clearDailyBonusNotice]);
 
+  useEffect(() => {
+    if (!newUserBonusNotice) return undefined;
+    const id = setTimeout(() => setNewUserBonusNotice(null), 6000);
+    return () => clearTimeout(id);
+  }, [newUserBonusNotice]);
+
+  const handleCreateProfile = useCallback(
+    async (username) => {
+      const result = await createProfile(username);
+      if (result?.ok) {
+        setNewUserBonusNotice(MAX_COINS);
+      }
+      return result;
+    },
+    [createProfile]
+  );
+
   const estimatedServerNow = nowMs + clockOffsetMs;
   const parsedLastRefill = profile?.last_refill_at
     ? Date.parse(profile.last_refill_at)
@@ -1686,7 +1705,7 @@ export default function App() {
   }, [isCloudMode, profile, estimatedServerNow, cloudLastRefillMs, syncCloudWallet]);
 
   const coins = isCloudMode ? profile.coins : localWallet.coins;
-  const maxCoins = MAX_COINS;
+  const maxCoins = HARD_MAX_COINS;
   const streak = isCloudMode ? profile.streak : localWallet.streak;
   const bestStreak = isCloudMode ? profile.best_streak : localWallet.bestStreak;
   const loginStreak = isCloudMode ? (profile.login_streak ?? 0) : 0;
@@ -1839,6 +1858,22 @@ export default function App() {
         <div className="topbar-right">{renderTopbarRight()}</div>
       </nav>
 
+      {newUserBonusNotice && (
+        <div
+          className="toast-banner"
+          onClick={() => setNewUserBonusNotice(null)}
+          title="Click to dismiss"
+          style={{
+            top: '72px',
+            background: '#064e3b',
+            border: '3px solid #22c55e',
+            color: '#bbf7d0',
+          }}
+        >
+          {'\u{1F389}'} NEW USER BONUS: +{newUserBonusNotice.toLocaleString()} COINS
+        </div>
+      )}
+
       {dailyBonusNotice && (
         <div
           className="toast-banner"
@@ -1902,7 +1937,7 @@ export default function App() {
 
       {needsUsername && (
         <UsernameModal
-          onCreateProfile={createProfile}
+          onCreateProfile={handleCreateProfile}
           onSignOut={signOut}
         />
       )}
