@@ -4,6 +4,9 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  test: {
+    exclude: ['**/node_modules/**', '**/.git/**', '**/dist/**', 'e2e/**'],
+  },
   build: {
     rolldownOptions: {
       output: {

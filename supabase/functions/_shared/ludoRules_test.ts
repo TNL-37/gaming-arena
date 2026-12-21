@@ -1,0 +1,80 @@
+import { assert, assertEquals } from 'jsr:@std/assert';
+import {
+  PLAYER_SLOTS,
+  SAFE_GLOBAL_INDICES,
+  getMovableTokens,
+  applyTokenMove,
+} from './ludoRules.js';
+
+Deno.test('PLAYER_SLOTS and SAFE_GLOBAL_INDICES have expected layout', () => {
+  assertEquals(PLAYER_SLOTS.length, 4);
+  assertEquals(PLAYER_SLOTS.map((s) => s.startIdx), [0, 13, 26, 39]);
+  assert(SAFE_GLOBAL_INDICES.has(0));
+  assert(SAFE_GLOBAL_INDICES.has(8));
+  assert(SAFE_GLOBAL_INDICES.has(13));
+  assert(!SAFE_GLOBAL_INDICES.has(1));
+});
+
+Deno.test('getMovableTokens enforces yard exit on 6 and no overshoot past 56', () => {
+  assertEquals(getMovableTokens([-1, -1, -1, -1], 4), []);
+  assertEquals(getMovableTokens([-1, -1, -1, -1], 6), [0, 1, 2, 3]);
+  assertEquals(getMovableTokens([-1, 52, 54, 56], 4), [1]);
+  assertEquals(getMovableTokens([-1, 52, 54, 56], 2), [1, 2]);
+  assertEquals(getMovableTokens(null, 6), []);
+});
+
+Deno.test('applyTokenMove exits yard on 6 and grants extra turn without mutating input', () => {
+  const players = [
+    { slotId: 0, username: 'alice', tokens: [-1, -1, -1, -1] },
+    { slotId: 2, username: 'bob', tokens: [-1, -1, -1, -1] },
+  ];
+  const res = applyTokenMove(players, 0, 0, 6);
+
+  assertEquals(players[0].tokens[0], -1);
+  assertEquals(res.nextPlayers[0].tokens[0], 0);
+  assertEquals(res.extraTurn, true);
+  assertEquals(res.captured, false);
+  assertEquals(res.reachedHome, false);
+  assertEquals(res.won, false);
+});
+
+Deno.test('applyTokenMove captures opponent on non-safe square and grants extra turn', () => {
+  // Slot 0 step 1 => global 1 (not safe); Slot 1 step 40 => (13 + 40) % 52 = 1
+  const players = [
+    { slotId: 0, username: 'alice', tokens: [0, -1, -1, -1] },
+    { slotId: 1, username: 'bob', tokens: [40, -1, -1, -1] },
+  ];
+  const res = applyTokenMove(players, 0, 0, 1);
+
+  assertEquals(res.captured, true);
+  assertEquals(res.capturedNames, ['bob']);
+  assertEquals(res.nextPlayers[1].tokens[0], -1);
+  assertEquals(res.extraTurn, true);
+});
+
+Deno.test('applyTokenMove does not capture on safe squares', () => {
+  // Slot 0 step 8 => global 8 (safe); Slot 1 step 47 => (13 + 47) % 52 = 8
+  const players = [
+    { slotId: 0, username: 'alice', tokens: [5, -1, -1, -1] },
+    { slotId: 1, username: 'bob', tokens: [47, -1, -1, -1] },
+  ];
+  const res = applyTokenMove(players, 0, 0, 3);
+
+  assertEquals(res.captured, false);
+  assertEquals(res.capturedNames, []);
+  assertEquals(res.nextPlayers[1].tokens[0], 47);
+  assertEquals(res.extraTurn, false);
+});
+
+Deno.test('applyTokenMove marks reachedHome and won when all tokens finish at 56', () => {
+  const players = [
+    { slotId: 0, username: 'alice', tokens: [56, 56, 56, 54] },
+    { slotId: 2, username: 'bob', tokens: [0, -1, -1, -1] },
+  ];
+  const res = applyTokenMove(players, 0, 3, 2);
+
+  assertEquals(res.nextPlayers[0].tokens, [56, 56, 56, 56]);
+  assertEquals(res.reachedHome, true);
+  assertEquals(res.won, true);
+  assertEquals(res.extraTurn, true);
+});
