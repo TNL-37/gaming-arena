@@ -132,7 +132,7 @@ Deno.serve(async (req) => {
       if (movable.length === 0) {
         nextTurnIdx = (turnIdx + 1) % players.length;
         nextDice = null;
-        banner = `@${current.username} ROLLED ${dice} — NO MOVES`;
+        banner = `@${current.username} ROLLED ${dice} \u2014 NO MOVES`;
       }
 
       const nextState = {

@@ -24,13 +24,13 @@ function getChessStatus(chess: Chess) {
     };
   }
   if (chess.isStalemate()) {
-    return { isOver: true, winner: 'draw', reason: 'STALEMATE — DRAW!' };
+    return { isOver: true, winner: 'draw', reason: 'STALEMATE \u2014 DRAW!' };
   }
   if (chess.isThreefoldRepetition()) {
-    return { isOver: true, winner: 'draw', reason: 'THREEFOLD REPETITION — DRAW!' };
+    return { isOver: true, winner: 'draw', reason: 'THREEFOLD REPETITION \u2014 DRAW!' };
   }
   if (chess.isInsufficientMaterial()) {
-    return { isOver: true, winner: 'draw', reason: 'INSUFFICIENT MATERIAL — DRAW!' };
+    return { isOver: true, winner: 'draw', reason: 'INSUFFICIENT MATERIAL \u2014 DRAW!' };
   }
   if (chess.isDraw()) {
     return { isOver: true, winner: 'draw', reason: '50-MOVE DRAW!' };
