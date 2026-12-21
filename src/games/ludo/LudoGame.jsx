@@ -109,6 +109,7 @@ export default function LudoGame({
   const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
+  const [clockTick, setClockTick] = useState(() => Date.now());
 
   const timersRef = useRef([]);
   const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
@@ -256,11 +257,39 @@ export default function LudoGame({
   const activeBanner = isOnline ? (onlineState.eventBanner || '') : eventBanner;
   const currentPlayer = activePlayers[activeTurnIdx];
   const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId;
+  const turnElapsedSec = isOnline && onlineState.turnStartedAt ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000)) : 0;
+  const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
 
   const onlineMovable =
     isOnline && isMyOnlineTurn && activeDice !== null && !onlineBusy
       ? getMovableTokens(currentPlayer.tokens, activeDice)
       : [];
+
+  useEffect(() => {
+    if (!isOnline || phase !== 'PLAYING') return undefined;
+    const id = setInterval(() => setClockTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isOnline, phase]);
+
+  const handleOnlineResign = async () => {
+    if (!isOnline || !onlineRoom?.code || onlineBusy || phase !== 'PLAYING') return;
+    setOnlineBusy(true);
+    setOnlineError('');
+    const res = await callLudoServer({ action: 'resign', code: onlineRoom.code });
+    setOnlineBusy(false);
+    if (res?.ok) applyOnlineRoom(res.room);
+    else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Could not resign.');
+  };
+
+  const handleClaimTimeout = async () => {
+    if (!isOnline || !onlineRoom?.code || onlineBusy || phase !== 'PLAYING') return;
+    setOnlineBusy(true);
+    setOnlineError('');
+    const res = await callLudoServer({ action: 'claim_timeout', code: onlineRoom.code });
+    setOnlineBusy(false);
+    if (res?.ok) applyOnlineRoom(res.room);
+    else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Opponent still has time left.');
+  };
 
   const startGame = () => {
     if (mode === 'online') {
@@ -772,6 +801,33 @@ export default function LudoGame({
           </div>
         ))}
       </div>
+
+      {isOnline && phase === 'PLAYING' && (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          {!isMyOnlineTurn && secondsUntilTimeout === 0 && (
+            <button
+              type="button"
+              className="pixel-tab"
+              style={{ borderColor: '#facc15', color: '#facc15' }}
+              onClick={handleClaimTimeout}
+              disabled={onlineBusy}
+            >
+              CLAIM WIN (TIMEOUT)
+            </button>
+          )}
+          {activePlayers.length === 2 && (
+            <button
+              type="button"
+              className="pixel-tab"
+              style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+              onClick={handleOnlineResign}
+              disabled={onlineBusy}
+            >
+              {'\u{1F3F3}\uFE0F'} RESIGN
+            </button>
+          )}
+        </div>
+      )}
 
       {phase === 'OVER' && (
         <ResultModal
