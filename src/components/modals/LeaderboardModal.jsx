@@ -264,6 +264,25 @@ export default function LeaderboardModal({ currentUserId, onOpenRules, onClose }
           </div>
         )}
 
+        <div
+          style={{
+            background: '#0b1021',
+            border: '2px solid #334a8a',
+            color: '#cbd5e1',
+            fontSize: '15px',
+            lineHeight: 1.35,
+            padding: '8px 12px',
+            marginBottom: '12px',
+          }}
+        >
+          <strong style={{ color: '#facc15', fontFamily: 'var(--font-pixel)', fontSize: '8px', marginRight: '6px' }}>
+            RANKED ONLY:
+          </strong>
+          {isEloView
+            ? 'Public online Chess only. Private rooms & early public resignations (<6 plies / 3 full moves) = 0 Elo. Floor: 100.'
+            : 'Public online, solo & bot matches only. Private rooms, local PvP & early public resignations (Chess <6 plies, Dots <6 moves, Ludo <8 rolls/moves) = 0 trophies. Floor: 0.'}
+        </div>
+
         {!isConfigured ? (
           <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '18px 0' }}>
             Online leaderboards are unavailable in offline mode.

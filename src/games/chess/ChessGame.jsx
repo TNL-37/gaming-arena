@@ -830,30 +830,47 @@ export default function ChessGame({
     const signed = d >= 0 ? `+${d}` : `${d}`;
     return `ELO ${change.after} (${signed})`;
   };
+  const unrankedTag =
+    settlement?.ranked === false
+      ? settlement.unranked_reason === 'early_resign'
+        ? 'UNRANKED (EARLY RESIGN)'
+        : 'UNRANKED (PRIVATE ROOM)'
+      : '';
   const onlineSubtitle =
     isOnline && settlement
       ? settlement.type === 'draw'
         ? [
             activeResult?.reason || 'DRAW',
+            unrankedTag,
             `REFUNDED ${settlement.refund} COINS`,
             '\u{1F3C6} 0 TROPHIES',
-            formatOnlineElo(myEloChange),
+            settlement.ranked === false ? '0 ELO' : formatOnlineElo(myEloChange),
           ]
             .filter(Boolean)
             .join(' \u2022 ')
         : onlineWon
           ? [
               activeResult?.reason || '',
-              `+${settlement.payout} COINS`,
-              formatOnlineTrophy(myTrophyChange, settlement.trophies || 0),
-              formatOnlineElo(myEloChange),
+              unrankedTag,
+              settlement.ranked === false
+                ? `REFUNDED ${settlement.payout} COINS`
+                : `+${settlement.payout} COINS`,
+              settlement.ranked === false
+                ? '\u{1F3C6} 0 TROPHIES'
+                : formatOnlineTrophy(myTrophyChange, settlement.trophies || 0),
+              settlement.ranked === false ? '0 ELO' : formatOnlineElo(myEloChange),
             ]
               .filter(Boolean)
               .join(' \u2022 ')
           : [
               activeResult?.reason || 'DEFEAT',
-              myTrophyChange ? formatOnlineTrophy(myTrophyChange, 0) : '',
-              formatOnlineElo(myEloChange),
+              unrankedTag,
+              settlement.ranked === false
+                ? '\u{1F3C6} 0 TROPHIES'
+                : myTrophyChange
+                  ? formatOnlineTrophy(myTrophyChange, 0)
+                  : '',
+              settlement.ranked === false ? '0 ELO' : formatOnlineElo(myEloChange),
             ]
               .filter(Boolean)
               .join(' \u2022 ')

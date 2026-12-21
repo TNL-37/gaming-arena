@@ -95,6 +95,7 @@ export const GAMES = [
       'Starred squares are SAFE \u2014 tokens cannot be cut there.',
       'Landing on an opponent on a non-safe tile cuts them back to their yard.',
       'Rolling a 6, cutting a token, or reaching home grants an extra turn.',
+      'Private online rooms and early public resignations (<8 rolls/moves) are unranked: 0 trophies, no streak change, and a 1.00x refund to the winner.',
     ],
   },
   {
@@ -111,6 +112,7 @@ export const GAMES = [
       'Take turns tapping between two adjacent dots to draw a line.',
       'Completing the 4th side of a box claims it and grants an extra turn.',
       'Player with the most boxes when the grid is full wins!',
+      'Private online rooms and early public resignations (<6 moves) are unranked: 0 trophies, no streak change, and a 1.00x refund to the winner.',
     ],
   },
   {
@@ -127,6 +129,7 @@ export const GAMES = [
       'Tap a piece to see its legal moves, then tap a highlighted square.',
       'Pawns automatically promote to a Queen on the final rank.',
       'Use UNDO to take back a move or RESIGN to concede.',
+      'Private online rooms and early public resignations (<6 plies / 3 full moves) are unranked: 0 trophies, 0 Elo change, no streak change, and a 1.00x refund to the winner.',
     ],
   },
 ];
@@ -137,9 +140,9 @@ export const TROPHY_ROWS = [
   { game: 'Minesweeper', fee: 100, mode: 'Easy / Medium / Hard', trophies: '+6 / +12 / +20 (-2 / -3 / -5)' },
   { game: 'Sudoku', fee: 100, mode: 'Easy / Med / Daily / Hard', trophies: '+8 / +14 / +18 / +22 (-2 / -3 / -4 / -5)' },
   { game: 'Solitaire', fee: 100, mode: 'Standard Win / Loss', trophies: '+10 / -3' },
-  { game: 'Dots & Boxes', fee: 150, mode: 'Bot 2P / 3P / 4P | Online', trophies: '+10 / +14 / +18 (-3) | +28 (-10)' },
-  { game: 'Chess', fee: 200, mode: 'Bot E / M / H | Online', trophies: '+10 / +18 / +25 (-5) | +45 (-15)' },
-  { game: 'Ludo', fee: 200, mode: 'Bot 2P / 3P / 4P | Online', trophies: '+12 / +16 / +22 (-4) | +35 / +40 / +45 (-10)' },
+  { game: 'Dots & Boxes', fee: 150, mode: 'Bot 2P / 3P / 4P | Public Online', trophies: '+10 / +14 / +18 (-3) | +28 (-10)' },
+  { game: 'Chess', fee: 200, mode: 'Bot E / M / H | Public Online', trophies: '+10 / +18 / +25 (-5) | +45 (-15)' },
+  { game: 'Ludo', fee: 200, mode: 'Bot 2P / 3P / 4P | Public Online', trophies: '+12 / +16 / +22 (-4) | +35 / +40 / +45 (-10)' },
 ];
 
 export const UNIQUE_COSTS = Array.from(new Set(GAMES.map((g) => g.cost))).sort((a, b) => a - b);

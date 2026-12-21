@@ -188,6 +188,21 @@ export default function OnlineLobby({
             {waitingMeta}
           </div>
         )}
+        <div
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '8px',
+            lineHeight: 1.5,
+            padding: '6px 10px',
+            border: `2px solid ${activeRoom.is_public === false ? '#facc15' : '#22c55e'}`,
+            color: activeRoom.is_public === false ? '#facc15' : '#86efac',
+            background: '#131b36',
+          }}
+        >
+          {activeRoom.is_public === false
+            ? `UNRANKED PRIVATE ROOM \u2022 0 TROPHIES${gameId === 'chess' ? ' \u2022 0 ELO' : ''} \u2022 NO STREAK`
+            : `RANKED PUBLIC ROOM \u2022 TROPHIES${gameId === 'chess' ? ' & ELO' : ''} APPLY`}
+        </div>
         <p style={{ color: '#cbd5e1', fontSize: '19px', lineHeight: 1.35 }}>
           Share this room code with a friend (coins are charged only when they join):
         </p>
@@ -276,6 +291,20 @@ export default function OnlineLobby({
           >
             {isPublic ? 'PUBLIC' : 'PRIVATE'}
           </button>
+        </div>
+        <div
+          style={{
+            fontSize: '15px',
+            lineHeight: 1.35,
+            padding: '6px 10px',
+            background: '#131b36',
+            border: `2px solid ${isPublic ? '#22c55e' : '#facc15'}`,
+            color: isPublic ? '#bbf7d0' : '#fef08a',
+          }}
+        >
+          {isPublic
+            ? `RANKED: Trophies, streaks${gameId === 'chess' ? ' & Elo' : ''} apply. Early resignations are unranked.`
+            : `UNRANKED: Private room \u2014 0 trophies${gameId === 'chess' ? ', 0 Elo' : ''}, no streak change (1.00x refund to winner).`}
         </div>
         {renderCreateExtras ? renderCreateExtras() : null}
         <button

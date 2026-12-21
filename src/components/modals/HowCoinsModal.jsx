@@ -170,8 +170,42 @@ export default function HowCoinsModal({
           </table>
         </div>
         <p style={{ color: '#94a3b8', fontSize: '17px', marginTop: '6px' }}>
-          Longer games like Chess and Ludo award the most trophies. Losses apply a small trophy penalty (trophies never drop below 0). Draws and local Pass & Play give 0.
+          Longer games like Chess and Ludo award the most trophies. Losses apply a small trophy penalty (trophies never drop below 0). Only Public Online, solo, and bot matches are ranked &mdash; private rooms, early public resignations, draws, and local Pass &amp; Play award 0 trophies (and 0 Chess Elo).
         </p>
+
+        <h3 className="modal-section-title">RANKED &amp; ANTI-FARMING RULES</h3>
+        <ul className="modal-list">
+          <li>
+            <strong>Public Online Rooms Only:</strong> Online trophies, Chess Elo,
+            win streaks, and streak coin multipliers apply only to{' '}
+            <strong>public</strong> rooms.
+          </li>
+          <li>
+            <strong>Private Rooms Are Unranked:</strong> Private invite-code rooms
+            award <strong>0 trophies</strong> and <strong>0 Chess Elo</strong> (no
+            W/L/D recorded), and do not advance or reset your win streak. Winning
+            refunds 1.00x your entry fee; draws and ties refund all players.
+          </li>
+          <li>
+            <strong>Early Public Resignations Are Unranked:</strong> Resigning in a
+            public room before minimum activity (<strong>Chess:</strong> &lt;6 plies /
+            3 full moves; <strong>Dots &amp; Boxes:</strong> &lt;6 moves;{' '}
+            <strong>Ludo:</strong> &lt;8 rolls/moves) gives 0 trophies, 0 Elo, and
+            no streak change. The non-resigning player gets a 1.00x refund; the
+            resigner forfeits their fee.
+          </li>
+          <li>
+            <strong>Solo &amp; Bot Limits:</strong> Ranked wins require minimum
+            match durations (15s Snake/2048, 25s Minesweeper/Solitaire, 35s Dots
+            &amp; Boxes, 45s Sudoku/Chess/Ludo) and are capped at{' '}
+            <strong>6 wins/min</strong> and <strong>30 wins/24 hours</strong>{' '}
+            (local Pass &amp; Play excluded).
+          </li>
+          <li>
+            <strong>Floors:</strong> Trophies never drop below <strong>0</strong>.
+            Chess Elo never drops below <strong>100</strong>.
+          </li>
+        </ul>
 
         <h3 className="modal-section-title">GAME ENTRY FEES</h3>
         <div className="fee-grid">

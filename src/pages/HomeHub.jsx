@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GAMES } from '../data/games';
 import { playSound } from '../soundEngine';
+import FeedbackModal from '../components/modals/FeedbackModal';
 
 export default function HomeHub({
   coins,
@@ -16,6 +17,7 @@ export default function HomeHub({
   onOpenLeaderboard,
 }) {
   const [filter, setFilter] = useState('all');
+  const [showFeedback, setShowFeedback] = useState(false);
   const navigate = useNavigate();
   const signInTimerRef = useRef(null);
 
@@ -60,6 +62,23 @@ export default function HomeHub({
 
   return (
     <main className="arena-container">
+      <div
+        style={{
+          width: '100%',
+          display: 'flex',
+          justifyContent: 'flex-end',
+          marginBottom: '6px',
+        }}
+      >
+        <button
+          type="button"
+          className="pixel-tab pixel-tab-sm"
+          style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+          onClick={() => setShowFeedback(true)}
+        >
+          {'\u{1F4E9}'} FEEDBACK
+        </button>
+      </div>
       <header className="hero-banner">
         <img
           src="/logo.svg"
@@ -269,6 +288,13 @@ export default function HomeHub({
           );
         })}
       </section>
+      {showFeedback && (
+        <FeedbackModal
+          lockState={lockState}
+          onSignIn={onSignIn}
+          onClose={() => setShowFeedback(false)}
+        />
+      )}
     </main>
   );
 }

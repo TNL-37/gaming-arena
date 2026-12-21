@@ -571,20 +571,43 @@ export default function DotsAndBoxesGame({
     if (delta < 0) return `\u{1F3C6} ${delta} ${unit}`;
     return change?.total === 0 ? '\u{1F3C6} 0 TROPHIES (FLOOR)' : '\u{1F3C6} 0 TROPHIES';
   };
+  const unrankedTag =
+    settlement?.ranked === false
+      ? settlement.unranked_reason === 'early_resign'
+        ? 'UNRANKED (EARLY RESIGN)'
+        : 'UNRANKED (PRIVATE ROOM)'
+      : '';
   const resultSubtitle = isOnline
     ? settlement?.type === 'tie'
-      ? `TIE GAME \u2022 REFUNDED ${settlement.refund} COINS \u2022 \u{1F3C6} 0 TROPHIES`
+      ? [
+          'TIE GAME',
+          unrankedTag,
+          `REFUNDED ${settlement.refund} COINS`,
+          '\u{1F3C6} 0 TROPHIES',
+        ]
+          .filter(Boolean)
+          .join(' \u2022 ')
       : onlineWon
         ? [
             onlineState.result?.reason || '',
-            `+${settlement?.payout || 0} COINS`,
-            formatOnlineTrophy(myTrophyChange, settlement?.trophies || 0),
+            unrankedTag,
+            settlement?.ranked === false
+              ? `REFUNDED ${settlement?.payout || 0} COINS`
+              : `+${settlement?.payout || 0} COINS`,
+            settlement?.ranked === false
+              ? '\u{1F3C6} 0 TROPHIES'
+              : formatOnlineTrophy(myTrophyChange, settlement?.trophies || 0),
           ]
             .filter(Boolean)
             .join(' \u2022 ')
         : [
             onlineState.result?.reason || 'DEFEAT',
-            myTrophyChange ? formatOnlineTrophy(myTrophyChange, 0) : '',
+            unrankedTag,
+            settlement?.ranked === false
+              ? '\u{1F3C6} 0 TROPHIES'
+              : myTrophyChange
+                ? formatOnlineTrophy(myTrophyChange, 0)
+                : '',
           ]
             .filter(Boolean)
             .join(' \u2022 ')

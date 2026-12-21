@@ -567,8 +567,17 @@ export default function GameShell({
                     <span style={{ color: '#94a3b8' }}>Win / Loss:</span>{' '}
                     <span style={{ color: '#facc15' }}>{trophyRule.trophies}</span>
                   </div>
-                  <div style={{ color: '#94a3b8', fontSize: '15px', marginTop: '6px' }}>
-                    Entry: {'\u{1FA99}'} {trophyRule.fee} {'\u2022'} Floor at 0 {'\u2022'} Draws &amp; local PvP = 0
+                  <div style={{ color: '#94a3b8', fontSize: '15px', marginTop: '6px', lineHeight: 1.4 }}>
+                    Entry: {'\u{1FA99}'} {trophyRule.fee} {'\u2022'} Floor at 0 {'\u2022'} Draws, local PvP &amp; private rooms = 0
+                  </div>
+                  <div style={{ color: '#cbd5e1', fontSize: '14px', marginTop: '6px', lineHeight: 1.4 }}>
+                    {game.id === 'chess'
+                      ? 'Anti-farming: Public online only. Private rooms & early public resignations (<6 plies / 3 full moves) = 0 trophies, 0 Elo, no streak (1.00x refund to winner). Bot wins: 45s min, 6/min & 30/24h caps.'
+                      : game.id === 'dots-and-boxes'
+                        ? 'Anti-farming: Public online only. Private rooms & early public resignations (<6 moves) = 0 trophies, no streak (1.00x refund to winner). Bot wins: 35s min, 6/min & 30/24h caps.'
+                        : game.id === 'ludo'
+                          ? 'Anti-farming: Public online only. Private rooms & early public resignations (<8 rolls/moves) = 0 trophies, no streak (1.00x refund to winner). Bot wins: 45s min, 6/min & 30/24h caps.'
+                          : `Anti-farming: ${game.id === 'sudoku' ? '45s' : game.id === 'minesweeper' || game.id === 'solitaire' ? '25s' : '15s'} min match duration, 6 wins/min & 30 wins/24h caps.`}
                   </div>
                 </div>
               </div>
