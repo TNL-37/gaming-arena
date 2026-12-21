@@ -1,9 +1,8 @@
-import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
+import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
-import { isSoundMuted, setSoundMuted, getMusicVolume, setMusicVolume, getSfxVolume, setSfxVolume, getSoundSnapshot,
-  subscribeSoundState, playSound, unlockAudio } from './soundEngine';
+import { setSoundMuted, setMusicVolume, setSfxVolume, getSoundSnapshot, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
 import { supabase } from './supabaseClient';
 import {
   MAX_COINS,
@@ -89,13 +88,8 @@ export default function App() {
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const audioMenuRef = useRef(null);
   const audioState = useSyncExternalStore(
+    subscribeSoundState,
     getSoundSnapshot,
-  subscribeSoundState,
-    () => ({
-      muted: isSoundMuted(),
-      musicVolume: getMusicVolume(),
-      sfxVolume: getSfxVolume(),
-    }),
     getServerAudioSnapshot
   );
   const { muted, musicVolume, sfxVolume } = audioState;
