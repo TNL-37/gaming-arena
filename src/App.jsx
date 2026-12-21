@@ -1832,28 +1832,26 @@ export default function App() {
   return (
     <BrowserRouter>
       <nav className="arcade-topbar">
-        <div className="topbar-left">
+                <div className="topbar-left">
           <Link to="/" className="topbar-wallet">
             {'\u{1FA99}'} {coins} / {maxCoins} {'\u2022'} {nextRefillText}
-            {streak > 0 ? ` \u2022 \u{1F525} ${streak} STREAK` : ''}
-            {loginStreak > 0 ? ` \u2022 \u{1F4C5} ${loginStreak}D` : ''}
           </Link>
-          <button
-            type="button"
-            className="pixel-tab pixel-tab-sm"
-            onClick={() => setShowCoinsGuide(true)}
-            style={{ borderColor: '#facc15', color: '#facc15' }}
-          >
-            ? COINS
-          </button>
-          <button
-            type="button"
-            className="pixel-tab pixel-tab-sm"
-            onClick={() => setShowLeaderboard(true)}
-            style={{ borderColor: '#22c55e', color: '#22c55e' }}
-          >
-            {'\u{1F3C6}'} TOP
-          </button>
+          {loginStreak > 0 && (
+            <span
+              className="topbar-badge"
+              style={{ borderColor: '#38bdf8', color: '#bae6fd' }}
+            >
+              {'\u{1F4C5}'} STREAK: {loginStreak} {loginStreak === 1 ? 'DAY' : 'DAYS'}
+            </span>
+          )}
+          {streak > 0 && (
+            <span
+              className="topbar-badge"
+              style={{ borderColor: '#fb923c', color: '#fed7aa' }}
+            >
+              {'\u{1F525}'} WIN STREAK: {streak}
+            </span>
+          )}
         </div>
         <div className="topbar-right">{renderTopbarRight()}</div>
       </nav>
