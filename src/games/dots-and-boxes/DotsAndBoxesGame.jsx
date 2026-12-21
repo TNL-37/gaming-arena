@@ -516,12 +516,34 @@ export default function DotsAndBoxesGame({
   const settlement = onlineState.settlement;
   const onlineWon =
     isOnline && onlineRoom?.winner_id && onlineRoom.winner_id === currentUserId;
+  const myTrophyChange = settlement?.trophy_changes?.[currentUserId];
+  const formatOnlineTrophy = (change, fallback = 0) => {
+    const delta =
+      typeof change?.delta === 'number' && Number.isFinite(change.delta)
+        ? change.delta
+        : fallback;
+    const unit = Math.abs(delta) === 1 ? 'TROPHY' : 'TROPHIES';
+    if (delta > 0) return `\u{1F3C6} +${delta} ${unit}`;
+    if (delta < 0) return `\u{1F3C6} ${delta} ${unit}`;
+    return change?.total === 0 ? '\u{1F3C6} 0 TROPHIES (FLOOR)' : '\u{1F3C6} 0 TROPHIES';
+  };
   const resultSubtitle = isOnline
     ? settlement?.type === 'tie'
-      ? `TIE GAME \u2022 REFUNDED ${settlement.refund} COINS`
+      ? `TIE GAME \u2022 REFUNDED ${settlement.refund} COINS \u2022 \u{1F3C6} 0 TROPHIES`
       : onlineWon
-        ? `${onlineState.result?.reason || ''} \u2022 +${settlement?.payout || 0} COINS \u2022 +${settlement?.trophies || 0} TROPHIES`
-        : onlineState.result?.reason || ''
+        ? [
+            onlineState.result?.reason || '',
+            `+${settlement?.payout || 0} COINS`,
+            formatOnlineTrophy(myTrophyChange, settlement?.trophies || 0),
+          ]
+            .filter(Boolean)
+            .join(' \u2022 ')
+        : [
+            onlineState.result?.reason || 'DEFEAT',
+            myTrophyChange ? formatOnlineTrophy(myTrophyChange, 0) : '',
+          ]
+            .filter(Boolean)
+            .join(' \u2022 ')
     : isTie
       ? 'TOP PLAYERS TIED FOR 1ST!'
       : `${rankings[0]?.name} CLAIMS THE BOARD!`;

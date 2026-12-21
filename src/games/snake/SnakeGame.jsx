@@ -110,7 +110,7 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       if (result.gameOver) {
         statusRef.current = 'OVER';
         setStatus('OVER');
-        onMatchEnd?.(isNewBestRef.current, result.score ?? gameRef.current.score);
+        const finalScore = result.score ?? gameRef.current.score; onMatchEnd?.(finalScore >= 100, finalScore);
         return;
       }
       if (result.ateFood && result.score > highScoreRef.current) {
@@ -332,7 +332,7 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
 
       {status === 'OVER' && (
         <ResultModal
-          type={isNewBest ? 'win' : 'lose'}
+          type={isNewBest || game.score >= 100 ? 'win' : 'lose'}
           title={isNewBest ? 'NEW HIGH SCORE!' : 'GAME OVER'}
           subtitle={`SCORE: ${game.score} \u2022 BEST: ${highScore}`}
           accentColor="#facc15"

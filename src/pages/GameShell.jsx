@@ -10,6 +10,13 @@ const LudoGame = lazy(() => import('../games/ludo/LudoGame'));
 const DotsAndBoxesGame = lazy(() => import('../games/dots-and-boxes/DotsAndBoxesGame'));
 const ChessGame = lazy(() => import('../games/chess/ChessGame'));
 
+function formatTrophyDelta(delta, isAtFloor = false) {
+  const unit = Math.abs(delta) === 1 ? 'TROPHY' : 'TROPHIES';
+  if (delta > 0) return `\u{1F3C6} +${delta} ${unit}`;
+  if (delta < 0) return `\u{1F3C6} ${delta} ${unit}`;
+  return isAtFloor ? '\u{1F3C6} 0 TROPHIES (FLOOR)' : '\u{1F3C6} 0 TROPHIES';
+}
+
 export default function GameShell({
   game,
   coins,
@@ -31,7 +38,7 @@ export default function GameShell({
   onSignOut,
 }) {
   const [showHelp, setShowHelp] = useState(false);
-  const [rewardBanner, setRewardBanner] = useState('');
+  const [rewardBanner, setRewardBanner] = useState(null); // { text, tone: 'win' | 'loss' | 'neutral' }
   const [entryError, setEntryError] = useState('');
   const [ticketErrorMsg, setTicketErrorMsg] = useState('');
   const [entered, setEntered] = useState(false);
@@ -83,7 +90,7 @@ export default function GameShell({
 
         setEntered(true);
         hasSettledMatchRef.current = false;
-        setRewardBanner('');
+        setRewardBanner(null);
         setEntryError('');
         setTicketErrorMsg('');
 
@@ -111,7 +118,7 @@ export default function GameShell({
 
       setEntered(true);
       hasSettledMatchRef.current = false;
-      setRewardBanner('');
+      setRewardBanner(null);
       setEntryError('');
       return true;
     },
@@ -144,29 +151,51 @@ export default function GameShell({
           return;
         }
 
-        if (won && result.mode === 'local_pvp') {
-          setRewardBanner(
-            `\u{1FA99} +${result.payout} COINS (LOCAL REFUND \u2022 0 TROPHIES)`
-          );
+        const hasServerDelta = Number.isFinite(result.trophy_delta);
+        const trophyDelta = hasServerDelta
+          ? result.trophy_delta
+          : won
+            ? Number(result.trophies || 0)
+            : 0;
+        const isAtFloor =
+          !won &&
+          hasServerDelta &&
+          trophyDelta === 0 &&
+          result.total_game_trophies === 0;
+
+        if (result.mode === 'local_pvp') {
+          setRewardBanner({
+            tone: 'neutral',
+            text: won
+              ? `\u{1FA99} +${result.payout} COINS (LOCAL REFUND \u2022 \u{1F3C6} 0 TROPHIES)`
+              : 'LOCAL MATCH \u2022 \u{1F3C6} 0 TROPHIES',
+          });
         } else if (won) {
-          const trophyText = result.trophies > 0 ? ` \u2022 \u{1F3C6} +${result.trophies}` : '';
-          setRewardBanner(
-            `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK${trophyText})`
-          );
+          setRewardBanner({
+            tone: 'win',
+            text: `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK \u2022 ${formatTrophyDelta(trophyDelta)})`,
+          });
         } else {
-          setRewardBanner('');
+          setRewardBanner({
+            tone: 'loss',
+            text: `DEFEAT \u2022 ${formatTrophyDelta(trophyDelta, isAtFloor)} \u2022 STREAK RESET`,
+          });
         }
         return;
       }
 
       if (won) {
         const { payout, multiplier, streak } = onRecordLocalWin(game.cost);
-        setRewardBanner(
-          `\u{1FA99} +${payout} COINS (${multiplier.toFixed(2)}x \u2022 \u{1F525} ${streak} STREAK)`
-        );
+        setRewardBanner({
+          tone: 'win',
+          text: `\u{1FA99} +${payout} COINS (${multiplier.toFixed(2)}x \u2022 \u{1F525} ${streak} STREAK)`,
+        });
       } else {
         onRecordLocalLoss();
-        setRewardBanner('');
+        setRewardBanner({
+          tone: 'neutral',
+          text: 'OFFLINE MATCH \u2022 STREAK RESET',
+        });
       }
     },
     [
@@ -400,17 +429,33 @@ export default function GameShell({
       {rewardBanner && lockState === 'ready' && (
         <div
           className="toast-banner"
-          onClick={() => setRewardBanner('')}
+          onClick={() => setRewardBanner(null)}
           title="Click to dismiss"
           style={{
             top: '72px',
-            background: '#14532d',
-            border: '3px solid #22c55e',
-            color: '#bbf7d0',
+            background:
+              rewardBanner.tone === 'loss'
+                ? '#7f1d1d'
+                : rewardBanner.tone === 'neutral'
+                  ? '#1e293b'
+                  : '#14532d',
+            border: `3px solid ${
+              rewardBanner.tone === 'loss'
+                ? '#f43f5e'
+                : rewardBanner.tone === 'neutral'
+                  ? '#94a3b8'
+                  : '#22c55e'
+            }`,
+            color:
+              rewardBanner.tone === 'loss'
+                ? '#fecdd3'
+                : rewardBanner.tone === 'neutral'
+                  ? '#e2e8f0'
+                  : '#bbf7d0',
             cursor: 'pointer',
           }}
         >
-          {rewardBanner}
+          {rewardBanner.text}
         </div>
       )}
 

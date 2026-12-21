@@ -132,14 +132,14 @@ export const GAMES = [
 ];
 
 export const TROPHY_ROWS = [
-  { game: 'Snake', fee: 50, mode: 'Score <100 / 100\u2013249 / 250+', trophies: '5 / 10 / 15' },
-  { game: '2048', fee: 50, mode: 'Reach 2048 (35,000+ pts)', trophies: '10 (15)' },
-  { game: 'Minesweeper', fee: 100, mode: 'Easy / Medium / Hard', trophies: '8 / 14 / 22' },
-  { game: 'Sudoku', fee: 100, mode: 'Easy / Med / Daily / Hard', trophies: '10 / 16 / 20 / 24' },
-  { game: 'Solitaire', fee: 100, mode: 'Standard Win', trophies: '12' },
-  { game: 'Dots & Boxes', fee: 150, mode: 'Bot 2P / 3P / 4P | Online', trophies: '15 / 18 / 22 | 28' },
-  { game: 'Chess', fee: 200, mode: 'Bot E / M / H | Online', trophies: '20 / 28 / 40 | 45' },
-  { game: 'Ludo', fee: 200, mode: 'Bot 2P / 3P / 4P | Online', trophies: '20 / 26 / 34 | 38 / 42 / 48' },
+  { game: 'Snake', fee: 50, mode: 'Score 100\u2013249 / 250\u2013499 / 500+ (<100 = loss)', trophies: '+2 / +5 / +10 (-2)' },
+  { game: '2048', fee: 50, mode: 'Reach 2048 (35,000+ pts)', trophies: '+8 (+12) / -3' },
+  { game: 'Minesweeper', fee: 100, mode: 'Easy / Medium / Hard', trophies: '+6 / +12 / +20 (-2 / -3 / -5)' },
+  { game: 'Sudoku', fee: 100, mode: 'Easy / Med / Daily / Hard', trophies: '+8 / +14 / +18 / +22 (-2 / -3 / -4 / -5)' },
+  { game: 'Solitaire', fee: 100, mode: 'Standard Win / Loss', trophies: '+10 / -3' },
+  { game: 'Dots & Boxes', fee: 150, mode: 'Bot 2P / 3P / 4P | Online', trophies: '+10 / +14 / +18 (-3) | +28 (-10)' },
+  { game: 'Chess', fee: 200, mode: 'Bot E / M / H | Online', trophies: '+10 / +18 / +25 (-5) | +45 (-15)' },
+  { game: 'Ludo', fee: 200, mode: 'Bot 2P / 3P / 4P | Online', trophies: '+12 / +16 / +22 (-4) | +35 / +40 / +45 (-10)' },
 ];
 
 export const UNIQUE_COSTS = Array.from(new Set(GAMES.map((g) => g.cost))).sort((a, b) => a - b);

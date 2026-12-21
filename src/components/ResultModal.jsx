@@ -1,3 +1,5 @@
+import { useNavigate } from 'react-router-dom';
+
 const CONFETTI_COLORS = ['#facc15', '#f43f5e', '#22d3ee', '#22c55e', '#a855f7', '#ec4899'];
 
 const RANK_LABELS = ['1ST', '2ND', '3RD', '4TH'];
@@ -12,10 +14,21 @@ export default function ResultModal({
   onPlayAgain,
   secondaryLabel,
   onSecondary,
+  showBackToArena = true,
+  onBackToArena,
 }) {
+  const navigate = useNavigate();
   const isWin = type === 'win' || type === 'multi';
   const isDraw = type === 'draw';
   const borderColor = type === 'lose' ? '#f43f5e' : isDraw ? '#94a3b8' : accentColor;
+
+  const handleBackToArena = () => {
+    if (onBackToArena) {
+      onBackToArena();
+      return;
+    }
+    navigate('/');
+  };
 
   return (
     <div
@@ -276,6 +289,17 @@ export default function ResultModal({
             </button>
           )}
         </div>
+
+        {showBackToArena && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ touchAction: 'manipulation', marginTop: '-2px' }}
+            onClick={handleBackToArena}
+          >
+            {'\u2190'} BACK TO ARENA
+          </button>
+        )}
       </div>
     </div>
   );

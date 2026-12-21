@@ -170,7 +170,7 @@ export default function HowCoinsModal({
           </table>
         </div>
         <p style={{ color: '#94a3b8', fontSize: '17px', marginTop: '6px' }}>
-          Longer games like Chess and Ludo award the most trophies. Losses and draws give 0 (trophies never go down).
+          Longer games like Chess and Ludo award the most trophies. Losses apply a small trophy penalty (trophies never drop below 0). Draws and local Pass & Play give 0.
         </p>
 
         <h3 className="modal-section-title">GAME ENTRY FEES</h3>

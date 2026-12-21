@@ -561,13 +561,35 @@ export default function ChessGame({
             : 'CHECKMATE!';
 
   const settlement = onlineState.settlement;
+  const myTrophyChange = settlement?.trophy_changes?.[currentUserId];
+  const formatOnlineTrophy = (change, fallback = 0) => {
+    const delta =
+      typeof change?.delta === 'number' && Number.isFinite(change.delta)
+        ? change.delta
+        : fallback;
+    const unit = Math.abs(delta) === 1 ? 'TROPHY' : 'TROPHIES';
+    if (delta > 0) return `\u{1F3C6} +${delta} ${unit}`;
+    if (delta < 0) return `\u{1F3C6} ${delta} ${unit}`;
+    return change?.total === 0 ? '\u{1F3C6} 0 TROPHIES (FLOOR)' : '\u{1F3C6} 0 TROPHIES';
+  };
   const onlineSubtitle =
     isOnline && settlement
       ? settlement.type === 'draw'
-        ? `${activeResult?.reason || 'DRAW'} \u2022 REFUNDED ${settlement.refund} COINS`
+        ? `${activeResult?.reason || 'DRAW'} \u2022 REFUNDED ${settlement.refund} COINS \u2022 \u{1F3C6} 0 TROPHIES`
         : onlineWon
-          ? `${activeResult?.reason || ''} \u2022 +${settlement.payout} COINS \u2022 +${settlement.trophies} TROPHIES`
-          : activeResult?.reason || ''
+          ? [
+              activeResult?.reason || '',
+              `+${settlement.payout} COINS`,
+              formatOnlineTrophy(myTrophyChange, settlement.trophies || 0),
+            ]
+              .filter(Boolean)
+              .join(' \u2022 ')
+          : [
+              activeResult?.reason || 'DEFEAT',
+              myTrophyChange ? formatOnlineTrophy(myTrophyChange, 0) : '',
+            ]
+              .filter(Boolean)
+              .join(' \u2022 ')
       : activeResult?.reason || '';
 
   return (

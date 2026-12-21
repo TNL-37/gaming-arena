@@ -436,12 +436,26 @@ export function useAuth() {
         }
         if (data.ok) {
           applyServerSnapshot(data);
+          const rawDelta = Number(data.trophy_delta);
+          const rawTotal = Number(data.total_game_trophies);
           return {
             ok: true,
             mode: data.mode || 'default',
             payout: Number(data.payout) || 0,
             multiplier: Number(data.multiplier) || 0,
             trophies: Number(data.trophies) || 0,
+            trophy_delta:
+              data.trophy_delta !== undefined &&
+              data.trophy_delta !== null &&
+              Number.isFinite(rawDelta)
+                ? rawDelta
+                : undefined,
+            total_game_trophies:
+              data.total_game_trophies !== undefined &&
+              data.total_game_trophies !== null &&
+              Number.isFinite(rawTotal)
+                ? rawTotal
+                : undefined,
             streak: Number(data.streak) || 0,
             coins: Number(data.coins) || 0,
           };
