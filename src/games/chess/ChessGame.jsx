@@ -4,11 +4,23 @@ import { Chess } from 'chess.js';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
+import { playSound } from '../../soundEngine';
+import { useRoomPresence } from '../../useRoomPresence';
 import {
   DIFFICULTY_LEVELS,
   chooseBestChessMove,
   getChessStatus,
 } from './chessEngine';
+import {
+  DEFAULT_TIME_CONTROL,
+  DEFAULT_ELO,
+  CHESS_CATEGORIES,
+  TIME_CONTROLS_BY_CATEGORY,
+  getTimeControlConfig,
+  getCategoryForTimeControl,
+  getLiveClocks,
+  formatClockMs,
+} from './chessTimeControls';
 
 const PIECE_UNICODE = {
   wp: '\u2659',
@@ -26,6 +38,30 @@ const PIECE_UNICODE = {
 };
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+const DEFAULT_RATINGS = {
+  bullet: { rating: DEFAULT_ELO, games_played: 0, wins: 0, losses: 0, draws: 0, peak_rating: DEFAULT_ELO },
+  blitz: { rating: DEFAULT_ELO, games_played: 0, wins: 0, losses: 0, draws: 0, peak_rating: DEFAULT_ELO },
+  rapid: { rating: DEFAULT_ELO, games_played: 0, wins: 0, losses: 0, draws: 0, peak_rating: DEFAULT_ELO },
+};
+
+function getCategoryAccent(category) {
+  return CHESS_CATEGORIES.find((c) => c.id === category)?.color || '#10b981';
+}
+
+function playMoveCueFromSan(san) {
+  if (!san) {
+    playSound('move');
+    return;
+  }
+  if (san.includes('+') || san.includes('#')) {
+    playSound('check');
+  } else if (san.includes('x')) {
+    playSound('capture');
+  } else {
+    playSound('move');
+  }
+}
 
 export default function ChessGame({
   onMatchEnd,
@@ -58,6 +94,13 @@ export default function ChessGame({
   ); // 'bot' | 'pvp' | 'online'
   const [difficulty, setDifficulty] = useState(() => initialLocal?.difficulty || 'medium');
   const [playerColor, setPlayerColor] = useState(() => initialLocal?.playerColor || 'w');
+  const [colorChoice, setColorChoice] = useState(() => initialLocal?.colorChoice || initialLocal?.playerColor || 'w');
+  const [timeControl, setTimeControl] = useState(() =>
+    hasInitialOnline && initialRoom?.state?.timeControl
+      ? initialRoom.state.timeControl
+      : DEFAULT_TIME_CONTROL
+  );
+  const [ratings, setRatings] = useState(DEFAULT_RATINGS);
 
   // Local / bot state
   const [fen, setFen] = useState(() =>
@@ -90,10 +133,16 @@ export default function ChessGame({
     setSeenInitialCode(initialRoom.code);
     setOnlineRoom(initialRoom);
     setMode('online');
+    if (initialRoom?.state?.timeControl) {
+      setTimeControl(initialRoom.state.timeControl);
+    }
     setPhase(initialRoom.status === 'playing' ? 'PLAYING' : 'ONLINE_LOBBY');
   }
 
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const prevPlyRef = useRef(
+    hasInitialOnline ? Number(initialRoom?.state?.ply) || 0 : 0
+  );
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
 
@@ -109,10 +158,26 @@ export default function ChessGame({
     onSyncWalletRef.current = onSyncWallet;
   }, [onSyncWallet]);
 
+  const refreshChessRatings = useCallback(async () => {
+    if (!supabase || !isSupabaseConfigured || !currentUserId) return;
+    try {
+      const { data, error } = await supabase.rpc('get_my_chess_ratings');
+      if (!error && data?.ok && data.ratings) {
+        setRatings({
+          bullet: data.ratings.bullet || DEFAULT_RATINGS.bullet,
+          blitz: data.ratings.blitz || DEFAULT_RATINGS.blitz,
+          rapid: data.ratings.rapid || DEFAULT_RATINGS.rapid,
+        });
+      }
+    } catch {
+      // Ignore ratings fetch failure gracefully
+    }
+  }, [currentUserId]);
+
   useEffect(() => {
     if (mode === 'online') return;
     if (phase === 'PLAYING') {
-      saveLocalMatch('chess', currentUserId, { phase, mode, difficulty, playerColor, fen, lastMove, history });
+      saveLocalMatch('chess', currentUserId, { phase, mode, difficulty, playerColor, colorChoice, fen, lastMove, history });
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('chess', currentUserId);
     }
@@ -125,35 +190,73 @@ export default function ChessGame({
     });
   }, [propUserId]);
 
-  const applyOnlineRoom = useCallback((updated) => {
-    if (!updated) {
-      prevStatusRef.current = null;
-      setOnlineRoom(null);
-      onActiveRoomChangeRef.current?.(null);
-      return;
-    }
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured || !currentUserId) return undefined;
+    let cancelled = false;
+    supabase
+      .rpc('get_my_chess_ratings')
+      .then(({ data, error }) => {
+        if (!cancelled && !error && data?.ok && data.ratings) {
+          setRatings({
+            bullet: data.ratings.bullet || DEFAULT_RATINGS.bullet,
+            blitz: data.ratings.blitz || DEFAULT_RATINGS.blitz,
+            rapid: data.ratings.rapid || DEFAULT_RATINGS.rapid,
+          });
+        }
+      })
+      .catch(() => {
+        // Ignore ratings fetch failure gracefully
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
 
-    const prev = prevStatusRef.current;
-    prevStatusRef.current = updated.status;
+  const applyOnlineRoom = useCallback(
+    (updated) => {
+      if (!updated) {
+        prevStatusRef.current = null;
+        prevPlyRef.current = 0;
+        setOnlineRoom(null);
+        onActiveRoomChangeRef.current?.(null);
+        return;
+      }
 
-    setOnlineRoom(updated);
-    onActiveRoomChangeRef.current?.(updated);
+      const prev = prevStatusRef.current;
+      const prevPly = prevPlyRef.current;
+      const nextPly = Number(updated?.state?.ply) || 0;
+      prevStatusRef.current = updated.status;
+      prevPlyRef.current = nextPly;
 
-    if (updated.status === 'playing') {
-      setMode('online');
-      setPhase('PLAYING');
-      if (prev !== 'playing') onSyncWalletRef.current?.();
-    } else if (updated.status === 'finished') {
-      setMode('online');
-      setPhase('OVER');
-      if (prev !== 'finished') onSyncWalletRef.current?.();
-    } else if (updated.status === 'cancelled') {
-      prevStatusRef.current = null;
-      setOnlineRoom(null);
-      onActiveRoomChangeRef.current?.(null);
-      setPhase('ONLINE_LOBBY');
-    }
-  }, []);
+      setOnlineRoom(updated);
+      onActiveRoomChangeRef.current?.(updated);
+
+      if (updated.status === 'playing') {
+        setMode('online');
+        setPhase('PLAYING');
+        if (prev !== 'playing') {
+          onSyncWalletRef.current?.();
+        } else if (nextPly > prevPly) {
+          const hist = Array.isArray(updated?.state?.history) ? updated.state.history : [];
+          playMoveCueFromSan(hist[hist.length - 1]);
+        }
+      } else if (updated.status === 'finished') {
+        setMode('online');
+        setPhase('OVER');
+        if (prev !== 'finished') {
+          onSyncWalletRef.current?.();
+          refreshChessRatings();
+        }
+      } else if (updated.status === 'cancelled') {
+        prevStatusRef.current = null;
+        prevPlyRef.current = 0;
+        setOnlineRoom(null);
+        onActiveRoomChangeRef.current?.(null);
+        setPhase('ONLINE_LOBBY');
+      }
+    },
+    [refreshChessRatings]
+  );
 
   const callChessServer = useCallback(async (payload) => {
     if (!supabase) return { ok: false, error: 'offline' };
@@ -208,10 +311,10 @@ export default function ChessGame({
     };
   }, [onlineRoomCode, applyOnlineRoom]);
 
-  // Turn countdown tick for online games
+  // Smooth clock countdown tick for online games
   useEffect(() => {
     if (mode !== 'online' || phase !== 'PLAYING') return undefined;
-    const id = setInterval(() => setClockTick(Date.now()), 1000);
+    const id = setInterval(() => setClockTick(Date.now()), 200);
     return () => clearInterval(id);
   }, [mode, phase]);
 
@@ -219,7 +322,18 @@ export default function ChessGame({
   const onlinePlayers = Array.isArray(onlineRoom?.players) ? onlineRoom.players : [];
   const myOnlineSeat = onlinePlayers.find((p) => p.id === currentUserId) || null;
   const oppOnlineSeat = onlinePlayers.find((p) => p.id !== currentUserId) || null;
+  const presence = useRoomPresence({
+    roomCode: onlineRoomCode,
+    players: onlinePlayers,
+    currentUserId,
+    enabled: isOnline && phase === 'PLAYING' && onlineRoom?.status === 'playing',
+  });
   const onlineState = onlineRoom?.state || {};
+  const hasServerClocks =
+    isOnline &&
+    onlineState.clocks &&
+    typeof onlineState.clocks.w === 'number' &&
+    typeof onlineState.clocks.b === 'number';
 
   const activeFen = isOnline ? (onlineState.fen || new Chess().fen()) : fen;
   const activeHistory = isOnline
@@ -234,11 +348,26 @@ export default function ChessGame({
   const botThinking = phase === 'PLAYING' && mode === 'bot' && isBotTurn;
   const isMyOnlineTurn = isOnline && myOnlineSeat?.color === turn;
 
+  const liveClocks = hasServerClocks
+    ? getLiveClocks(onlineState, onlineRoom?.status, clockTick)
+    : null;
+  const myColor = myOnlineSeat?.color || 'w';
+  const oppColor = oppOnlineSeat?.color || (myColor === 'w' ? 'b' : 'w');
+  const myClockMs = liveClocks ? liveClocks[myColor] : null;
+  const oppClockMs = liveClocks ? liveClocks[oppColor] : null;
+
   const turnElapsedSec =
     isOnline && onlineState.turnStartedAt
       ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000))
       : 0;
-  const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
+  const secondsUntilLegacyTimeout = Math.max(0, 180 - turnElapsedSec);
+  const canClaimTimeout =
+    isOnline &&
+    phase === 'PLAYING' &&
+    !isMyOnlineTurn &&
+    (hasServerClocks ? oppClockMs === 0 : secondsUntilLegacyTimeout === 0);
+
+  const activeTcConfig = getTimeControlConfig(onlineState.timeControl || timeControl);
 
   const legalTargets = useMemo(() => {
     if (!selectedSq || phase !== 'PLAYING') return [];
@@ -255,6 +384,11 @@ export default function ChessGame({
     }
     const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
     if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
+    if (mode === 'bot') {
+      const resolvedColor =
+        colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
+      setPlayerColor(resolvedColor);
+    }
     const fresh = new Chess();
     setFen(fresh.fen());
     setSelectedSq(null);
@@ -316,7 +450,8 @@ export default function ChessGame({
       setLastMove({ from: move.from, to: move.to });
       setHistory((prev) => [...prev, move.san]);
       setSelectedSq(null);
-      finishIfOver(next);
+      const over = finishIfOver(next);
+      if (!over) playMoveCueFromSan(move.san);
       return true;
     },
     [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, fen, finishIfOver]
@@ -404,12 +539,84 @@ export default function ChessGame({
     } else if (res?.error === 'account_banned') {
       setOnlineError('Your account has been suspended.');
       onSyncWalletRef.current?.();
+    } else if (res?.error === 'timeout_not_reached' && Number.isFinite(res?.remaining_ms)) {
+      setOnlineError(`Opponent still has ${(res.remaining_ms / 1000).toFixed(1)}s left.`);
     } else {
       setOnlineError('Opponent still has time left.');
     }
   };
 
+  const handleClaimDisconnect = async () => {
+    if (!isOnline || !onlineRoomCode || onlineBusy) return;
+    setOnlineBusy(true);
+    setOnlineError('');
+    const res = await callChessServer({ action: 'claim_disconnect', code: onlineRoomCode });
+    setOnlineBusy(false);
+    if (res?.ok) {
+      applyOnlineRoom(res.room);
+    } else if (res?.error === 'account_banned') {
+      setOnlineError('Your account has been suspended.');
+      onSyncWalletRef.current?.();
+    } else if (res?.error === 'disconnect_grace_active' && Number.isFinite(res?.remaining_ms)) {
+      setOnlineError(`Disconnect grace active (${Math.ceil(res.remaining_ms / 1000)}s left).`);
+    } else {
+      setOnlineError('Opponent is still connected.');
+    }
+  };
+
+  const renderTimeControlPicker = () => {
+    const selectedCategory = getCategoryForTimeControl(timeControl);
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          {CHESS_CATEGORIES.map((cat) => {
+            const isActive = selectedCategory === cat.id;
+            const catRating = ratings[cat.id]?.rating ?? DEFAULT_ELO;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                className={`pixel-tab pixel-tab-sm ${isActive ? 'active' : ''}`}
+                style={{
+                  borderColor: cat.color,
+                  color: isActive ? '#facc15' : cat.color,
+                  touchAction: 'manipulation',
+                }}
+                onClick={() => setTimeControl(TIME_CONTROLS_BY_CATEGORY[cat.id][0])}
+              >
+                {cat.label} ({catRating})
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          {TIME_CONTROLS_BY_CATEGORY[selectedCategory].map((tcId) => {
+            const isActive = timeControl === tcId;
+            return (
+              <button
+                key={tcId}
+                type="button"
+                className={`pixel-tab pixel-tab-sm ${isActive ? 'active' : ''}`}
+                style={{
+                  borderColor: isActive ? '#facc15' : '#334a8a',
+                  color: isActive ? '#facc15' : '#e2e8f0',
+                  minWidth: '58px',
+                  touchAction: 'manipulation',
+                }}
+                onClick={() => setTimeControl(tcId)}
+              >
+                {tcId}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   if (phase === 'ONLINE_LOBBY') {
+    const selectedCfg = getTimeControlConfig(timeControl);
     return (
       <OnlineLobby
         gameId="chess"
@@ -426,8 +633,21 @@ export default function ChessGame({
         onSyncWallet={onSyncWallet}
         onBack={() => {
           prevStatusRef.current = null;
+          prevPlyRef.current = 0;
           setOnlineRoom(null);
           setPhase('SETUP');
+        }}
+        extraCreatePayload={{ timeControl: selectedCfg.id }}
+        renderCreateExtras={renderTimeControlPicker}
+        formatRoomMeta={(room) => {
+          const cfg = getTimeControlConfig(room?.state?.timeControl);
+          const hostElo = Number(room?.players?.[0]?.rating);
+          const eloText = Number.isFinite(hostElo) ? ` \u2022 ELO ${hostElo}` : '';
+          return `${cfg.label} ${cfg.category.toUpperCase()}${eloText}`;
+        }}
+        renderWaitingMeta={(room) => {
+          const cfg = getTimeControlConfig(room?.state?.timeControl);
+          return `${cfg.label} ${cfg.category.toUpperCase()} \u2022 RATED`;
         }}
       />
     );
@@ -435,7 +655,7 @@ export default function ChessGame({
 
   if (phase === 'SETUP') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%', maxWidth: '460px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '18px', width: '100%', maxWidth: '480px' }}>
         <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: 'clamp(12px, 3vw, 14px)', color: '#10b981', textAlign: 'center' }}>
           CHESS MATCH SETUP
         </h2>
@@ -469,6 +689,26 @@ export default function ChessGame({
           )}
         </div>
 
+        {mode === 'online' && (
+          <div
+            style={{
+              width: '100%',
+              background: '#0b1021',
+              border: '2px solid #263566',
+              padding: '12px',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#22d3ee' }}>
+              TIME CONTROL &amp; YOUR ELO
+            </div>
+            {renderTimeControlPicker()}
+          </div>
+        )}
+
         {mode === 'bot' && (
           <>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -488,19 +728,27 @@ export default function ChessGame({
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
                 type="button"
-                className={`pixel-tab ${playerColor === 'w' ? 'active' : ''}`}
+                className={`pixel-tab ${colorChoice === 'w' ? 'active' : ''}`}
                 style={{ touchAction: 'manipulation' }}
-                onClick={() => setPlayerColor('w')}
+                onClick={() => setColorChoice('w')}
               >
                 {'\u2654'} PLAY WHITE
               </button>
               <button
                 type="button"
-                className={`pixel-tab ${playerColor === 'b' ? 'active' : ''}`}
+                className={`pixel-tab ${colorChoice === 'b' ? 'active' : ''}`}
                 style={{ touchAction: 'manipulation' }}
-                onClick={() => setPlayerColor('b')}
+                onClick={() => setColorChoice('b')}
               >
                 {'\u265A'} PLAY BLACK
+              </button>
+              <button
+                type="button"
+                className={`pixel-tab ${colorChoice === 'random' ? 'active' : ''}`}
+                style={{ touchAction: 'manipulation' }}
+                onClick={() => setColorChoice('random')}
+              >
+                {'\u{1F3B2}'} RANDOM
               </button>
             </div>
           </>
@@ -544,7 +792,10 @@ export default function ChessGame({
   const modalTitle =
     !activeResult || activeResult.winner === 'draw'
       ? 'DRAW GAME!'
-      : activeResult.reason.includes('RESIGNED') || activeResult.reason.includes('TIMED OUT')
+      : activeResult.reason.includes('RESIGNED') ||
+          activeResult.reason.includes('TIMED OUT') ||
+          activeResult.reason.includes('FLAGGED') ||
+          activeResult.reason.includes('DISCONNECTED')
         ? isOnline
           ? onlineWon
             ? 'YOU WIN!'
@@ -562,6 +813,7 @@ export default function ChessGame({
 
   const settlement = onlineState.settlement;
   const myTrophyChange = settlement?.trophy_changes?.[currentUserId];
+  const myEloChange = settlement?.elo_changes?.[currentUserId];
   const formatOnlineTrophy = (change, fallback = 0) => {
     const delta =
       typeof change?.delta === 'number' && Number.isFinite(change.delta)
@@ -572,28 +824,96 @@ export default function ChessGame({
     if (delta < 0) return `\u{1F3C6} ${delta} ${unit}`;
     return change?.total === 0 ? '\u{1F3C6} 0 TROPHIES (FLOOR)' : '\u{1F3C6} 0 TROPHIES';
   };
+  const formatOnlineElo = (change) => {
+    if (!change || !Number.isFinite(change.after)) return '';
+    const d = Number(change.delta) || 0;
+    const signed = d >= 0 ? `+${d}` : `${d}`;
+    return `ELO ${change.after} (${signed})`;
+  };
   const onlineSubtitle =
     isOnline && settlement
       ? settlement.type === 'draw'
-        ? `${activeResult?.reason || 'DRAW'} \u2022 REFUNDED ${settlement.refund} COINS \u2022 \u{1F3C6} 0 TROPHIES`
+        ? [
+            activeResult?.reason || 'DRAW',
+            `REFUNDED ${settlement.refund} COINS`,
+            '\u{1F3C6} 0 TROPHIES',
+            formatOnlineElo(myEloChange),
+          ]
+            .filter(Boolean)
+            .join(' \u2022 ')
         : onlineWon
           ? [
               activeResult?.reason || '',
               `+${settlement.payout} COINS`,
               formatOnlineTrophy(myTrophyChange, settlement.trophies || 0),
+              formatOnlineElo(myEloChange),
             ]
               .filter(Boolean)
               .join(' \u2022 ')
           : [
               activeResult?.reason || 'DEFEAT',
               myTrophyChange ? formatOnlineTrophy(myTrophyChange, 0) : '',
+              formatOnlineElo(myEloChange),
             ]
               .filter(Boolean)
               .join(' \u2022 ')
       : activeResult?.reason || '';
 
+  const renderClockBar = (seat, clockMs, isActiveTurn, fallbackLabel) => {
+    const isLow = typeof clockMs === 'number' && clockMs < 10_000;
+    const catAccent = getCategoryAccent(activeTcConfig.category);
+    const borderColor = isLow && isActiveTurn
+      ? '#f43f5e'
+      : isActiveTurn
+        ? catAccent
+        : '#263566';
+    const bg = isLow && isActiveTurn
+      ? '#4c0519'
+      : isActiveTurn
+        ? '#131b36'
+        : '#0b1021';
+    const seatRating = Number(seat?.rating);
+    return (
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '8px',
+          width: '100%',
+          maxWidth: '460px',
+          background: bg,
+          border: `3px solid ${borderColor}`,
+          padding: '8px 12px',
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(8px, 2.2vw, 10px)',
+        }}
+      >
+        <span style={{ color: isActiveTurn ? '#f8fafc' : '#94a3b8', overflowWrap: 'anywhere' }}>
+          {seat?.color === 'w' ? '\u2654' : '\u265A'} @{seat?.username || fallbackLabel}
+          {Number.isFinite(seatRating) ? (
+            <span style={{ color: '#facc15', marginLeft: '6px' }}>({seatRating})</span>
+          ) : null}
+        </span>
+        {typeof clockMs === 'number' && (
+          <span
+            style={{
+              color: isLow && isActiveTurn ? '#fecdd3' : isActiveTurn ? '#22d3ee' : '#64748b',
+              fontSize: 'clamp(10px, 2.8vw, 13px)',
+              minWidth: '64px',
+              textAlign: 'right',
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {formatClockMs(clockMs)}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', width: '100%' }}>
       {isOnline && onlineRoom && (
         <div
           style={{
@@ -606,17 +926,39 @@ export default function ChessGame({
             maxWidth: '460px',
             background: '#0b1021',
             border: '2px solid #22d3ee',
-            padding: '8px 12px',
+            padding: '7px 12px',
             fontFamily: 'var(--font-pixel)',
-            fontSize: '9px',
+            fontSize: '8px',
           }}
         >
           <span style={{ color: '#22d3ee' }}>
             ROOM {onlineRoom.code}
           </span>
-          <span style={{ color: '#f8fafc' }}>
-            YOU: {myOnlineSeat?.color === 'w' ? '\u2654 WHITE' : '\u265A BLACK'} vs @{oppOnlineSeat?.username || 'opponent'}
+          <span style={{ color: getCategoryAccent(activeTcConfig.category) }}>
+            {activeTcConfig.label} {activeTcConfig.category.toUpperCase()}
           </span>
+        </div>
+      )}
+
+      {isOnline && onlineRoom && renderClockBar(oppOnlineSeat, oppClockMs, !isMyOnlineTurn && phase === 'PLAYING', 'opponent')}
+
+      {isOnline && phase === 'PLAYING' && presence.disconnectedOpponents.length > 0 && (
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '460px',
+            background: '#451a03',
+            border: '2px solid #facc15',
+            color: '#fef08a',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '8px',
+            lineHeight: 1.5,
+            padding: '8px 10px',
+            textAlign: 'center',
+          }}
+        >
+          {'\u26A0\uFE0F'} @{presence.disconnectedOpponents[0].username} DISCONNECTED {'\u2022'}{' '}
+          {presence.canClaimDisconnect ? 'WIN READY TO CLAIM' : `CLAIM WIN IN ${presence.claimRemainingSec}s`}
         </div>
       )}
 
@@ -630,7 +972,9 @@ export default function ChessGame({
               : isOnline
                 ? isMyOnlineTurn
                   ? `YOUR TURN (${turn === 'w' ? '\u2654' : '\u265A'})`
-                  : `@${oppOnlineSeat?.username || 'OPPONENT'}'S TURN (${secondsUntilTimeout}s)`
+                  : hasServerClocks
+                    ? `@${oppOnlineSeat?.username || 'OPPONENT'}'S TURN`
+                    : `@${oppOnlineSeat?.username || 'OPPONENT'}'S TURN (${secondsUntilLegacyTimeout}s)`
                 : `${turn === 'w' ? '\u2654 WHITE' : '\u265A BLACK'}'S TURN`}
       </div>
 
@@ -741,6 +1085,8 @@ export default function ChessGame({
         )}
       </div>
 
+      {isOnline && onlineRoom && renderClockBar(myOnlineSeat, myClockMs, isMyOnlineTurn && phase === 'PLAYING', 'you')}
+
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
         {!isOnline && (
           <button
@@ -753,7 +1099,7 @@ export default function ChessGame({
             {'\u21A9'} UNDO
           </button>
         )}
-        {isOnline && phase === 'PLAYING' && !isMyOnlineTurn && secondsUntilTimeout === 0 && (
+        {canClaimTimeout && (
           <button
             type="button"
             className="pixel-tab"
@@ -762,6 +1108,17 @@ export default function ChessGame({
             disabled={onlineBusy}
           >
             CLAIM WIN (TIMEOUT)
+          </button>
+        )}
+        {isOnline && phase === 'PLAYING' && presence.canClaimDisconnect && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+            onClick={handleClaimDisconnect}
+            disabled={onlineBusy}
+          >
+            CLAIM WIN (DISCONNECTED)
           </button>
         )}
         <button
@@ -779,6 +1136,7 @@ export default function ChessGame({
           style={{ touchAction: 'manipulation' }}
           onClick={() => {
             prevStatusRef.current = null;
+            prevPlyRef.current = 0;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}
@@ -820,6 +1178,7 @@ export default function ChessGame({
             isOnline
               ? () => {
                   prevStatusRef.current = null;
+                  prevPlyRef.current = 0;
                   setOnlineRoom(null);
                   setPhase('ONLINE_LOBBY');
                 }
@@ -828,6 +1187,7 @@ export default function ChessGame({
           secondaryLabel="CHANGE MODE"
           onSecondary={() => {
             prevStatusRef.current = null;
+            prevPlyRef.current = 0;
             setOnlineRoom(null);
             setPhase('SETUP');
           }}

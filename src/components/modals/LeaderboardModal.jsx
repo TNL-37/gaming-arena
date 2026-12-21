@@ -23,6 +23,13 @@ const PODIUM_STYLES = {
   },
 };
 
+const CHESS_MODES = [
+  { id: 'trophies', label: '\u{1F3C6} TROPHIES', color: '#10b981' },
+  { id: 'bullet', label: '\u26A1 BULLET ELO', color: '#f43f5e' },
+  { id: 'blitz', label: '\u{1F525} BLITZ ELO', color: '#facc15' },
+  { id: 'rapid', label: '\u23F1\uFE0F RAPID ELO', color: '#22d3ee' },
+];
+
 function getCellStyle(podium, isMe, colIdx, totalCols = 4) {
   const borderColor = isMe ? '#22c55e' : podium?.accent || null;
   const isFirst = colIdx === 0;
@@ -45,11 +52,13 @@ function getCellStyle(podium, isMe, colIdx, totalCols = 4) {
   };
 }
 
-export default function LeaderboardModal({ currentUserId, onClose }) {
+export default function LeaderboardModal({ currentUserId, onOpenRules, onClose }) {
   const [tab, setTab] = useState('overall');
+  const [chessMode, setChessMode] = useState('trophies');
   const [refreshTick, setRefreshTick] = useState(0);
   const [result, setResult] = useState({
     key: null,
+    isElo: false,
     rows: [],
     myRank: null,
     totalPlayers: 0,
@@ -57,7 +66,8 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
   });
 
   const isConfigured = Boolean(isSupabaseConfigured && supabase);
-  const requestKey = `${tab}:${refreshTick}`;
+  const isEloView = tab === 'chess' && chessMode !== 'trophies';
+  const requestKey = `${tab}:${tab === 'chess' ? chessMode : 'trophies'}:${refreshTick}`;
   const loading = isConfigured && result.key !== requestKey;
   const rows = isConfigured && result.key === requestKey ? result.rows : [];
   const myRank = isConfigured && result.key === requestKey ? result.myRank : null;
@@ -79,18 +89,21 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
 
     async function load() {
       try {
-        const { data, error: qErr } = await supabase.rpc('get_leaderboard', {
-          p_game_id: tab,
-        });
+        const rpcName = isEloView ? 'get_chess_elo_leaderboard' : 'get_leaderboard';
+        const rpcArgs = isEloView ? { p_category: chessMode } : { p_game_id: tab };
+        const { data, error: qErr } = await supabase.rpc(rpcName, rpcArgs);
 
         if (cancelled) return;
         if (qErr || !data || data.ok === false) {
           setResult({
             key: requestKey,
+            isElo: isEloView,
             rows: [],
             myRank: null,
             totalPlayers: 0,
-            error: 'Could not load leaderboard. Please retry.',
+            error: isEloView
+              ? 'Could not load Chess Elo rankings. Please retry.'
+              : 'Could not load leaderboard. Please retry.',
           });
           return;
         }
@@ -100,7 +113,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
               user_id: row.user_id,
               username: row.username || 'player',
               trophies: Number(row.trophies) || 0,
+              rating: Number(row.rating) || 1200,
+              games_played: Number(row.games_played) || 0,
               wins: Number(row.wins) || 0,
+              losses: Number(row.losses) || 0,
+              draws: Number(row.draws) || 0,
               rank: Number.isFinite(Number(row.rank)) ? Number(row.rank) : idx + 1,
               is_me: Boolean(row.is_me),
             }))
@@ -111,6 +128,8 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
               user_id: data.my_rank.user_id,
               username: data.my_rank.username || 'player',
               trophies: Number(data.my_rank.trophies) || 0,
+              rating: Number(data.my_rank.rating) || 1200,
+              games_played: Number(data.my_rank.games_played) || 0,
               wins: Number(data.my_rank.wins) || 0,
               rank:
                 data.my_rank.rank !== null &&
@@ -125,6 +144,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
 
         setResult({
           key: requestKey,
+          isElo: isEloView,
           rows: top10,
           myRank: callerRank,
           totalPlayers: Number(data.total_players) || top10.length,
@@ -134,6 +154,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
         if (!cancelled) {
           setResult({
             key: requestKey,
+            isElo: isEloView,
             rows: [],
             myRank: null,
             totalPlayers: 0,
@@ -147,10 +168,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [isConfigured, tab, refreshTick, requestKey]);
+  }, [isConfigured, isEloView, tab, chessMode, refreshTick, requestKey]);
 
   const showPinnedRow = Boolean(myRank && !myRank.in_top_10);
   const shownCount = Math.min(rows.length, 10);
+  const activeChessLabel = CHESS_MODES.find((m) => m.id === chessMode)?.id.toUpperCase() || '';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -175,7 +197,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
             display: 'flex',
             gap: '6px',
             flexWrap: 'wrap',
-            marginBottom: '12px',
+            marginBottom: tab === 'chess' ? '8px' : '12px',
           }}
         >
           <button
@@ -195,7 +217,52 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
               {g.icon} {g.title}
             </button>
           ))}
+          {onOpenRules && (
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              onClick={onOpenRules}
+              style={{
+                marginLeft: 'auto',
+                borderColor: '#facc15',
+                color: '#facc15',
+              }}
+            >
+              ? RULES
+            </button>
+          )}
         </div>
+
+        {tab === 'chess' && (
+          <div
+            style={{
+              display: 'flex',
+              gap: '6px',
+              flexWrap: 'wrap',
+              marginBottom: '12px',
+              paddingTop: '8px',
+              borderTop: '2px solid #263566',
+            }}
+          >
+            {CHESS_MODES.map((m) => {
+              const isActive = chessMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`pixel-tab pixel-tab-sm ${isActive ? 'active' : ''}`}
+                  style={{
+                    borderColor: m.color,
+                    color: isActive ? '#facc15' : m.color,
+                  }}
+                  onClick={() => setChessMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {!isConfigured ? (
           <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '18px 0' }}>
@@ -219,7 +286,9 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
           </div>
         ) : rows.length === 0 ? (
           <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '20px 0' }}>
-            No wins recorded yet. Play a match to claim #1!
+            {isEloView
+              ? `No rated ${activeChessLabel} chess matches played yet.`
+              : 'No wins recorded yet. Play a match to claim #1!'}
           </p>
         ) : (
           <>
@@ -231,8 +300,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
                 marginBottom: '10px',
               }}
             >
+              {isEloView ? `${activeChessLabel} ELO \u2022 ` : ''}
               WORLD TOP {shownCount}
-              {totalPlayers > 0 ? ` \u2022 ${totalPlayers.toLocaleString()} ${totalPlayers === 1 ? 'PLAYER' : 'PLAYERS'}` : ''}
+              {totalPlayers > 0
+                ? ` \u2022 ${totalPlayers.toLocaleString()} ${totalPlayers === 1 ? 'PLAYER' : 'PLAYERS'}`
+                : ''}
             </p>
 
             <div className="table-scroll">
@@ -241,8 +313,8 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
                   <tr>
                     <th>RANK</th>
                     <th>PLAYER</th>
-                    <th>{'\u{1F3C6}'} TROPHIES</th>
-                    <th>WINS</th>
+                    <th>{isEloView ? 'ELO' : '\u{1F3C6} TROPHIES'}</th>
+                    <th>{isEloView ? 'W / L / D' : 'WINS'}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -293,10 +365,12 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
                             color: podium?.accent || undefined,
                           }}
                         >
-                          {r.trophies.toLocaleString()}
+                          {(isEloView ? r.rating : r.trophies).toLocaleString()}
                         </td>
                         <td style={getCellStyle(podium, isMe, 3)}>
-                          {r.wins.toLocaleString()}
+                          {isEloView
+                            ? `${r.wins}/${r.losses}/${r.draws}`
+                            : r.wins.toLocaleString()}
                         </td>
                       </tr>
                     );
@@ -349,10 +423,14 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
                           </span>
                         </td>
                         <td style={getCellStyle(null, true, 2)}>
-                          {myRank.trophies.toLocaleString()}
+                          {(isEloView ? myRank.rating : myRank.trophies).toLocaleString()}
                         </td>
                         <td style={getCellStyle(null, true, 3)}>
-                          {myRank.wins.toLocaleString()}
+                          {isEloView
+                            ? myRank.has_played
+                              ? `${myRank.games_played}G (${myRank.wins}W)`
+                              : '0G'
+                            : myRank.wins.toLocaleString()}
                         </td>
                       </tr>
                     </>

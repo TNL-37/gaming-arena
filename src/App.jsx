@@ -1,7 +1,8 @@
-import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
+import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
+import { isSoundMuted, toggleSoundMute, subscribeSoundMute, playSound, unlockAudio } from './soundEngine';
 import { supabase } from './supabaseClient';
 import {
   MAX_COINS,
@@ -81,6 +82,7 @@ export default function App() {
   } = useAuth();
 
   const [showRenameModal, setShowRenameModal] = useState(false);
+  const muted = useSyncExternalStore(subscribeSoundMute, isSoundMuted, () => false);
   const [newUserBonusNotice, setNewUserBonusNotice] = useState(null);
   const isCloudMode = Boolean(cloudConfigured && user && profile);
   const userId = user?.id ?? null;
@@ -156,13 +158,35 @@ export default function App() {
   }, [isCloudMode, syncCloudWallet, refreshActiveRooms]);
 
   useEffect(() => {
+    const onUnlock = () => unlockAudio();
+    const onClick = (e) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const control = target.closest('.pixel-btn, .pixel-tab, .back-btn, .modal-close-btn');
+      if (!control || control.getAttribute('data-sound-custom') === 'true') return;
+      if (control.hasAttribute('disabled')) return;
+      playSound('click');
+    };
+    window.addEventListener('pointerdown', onUnlock, { once: true, passive: true });
+    window.addEventListener('keydown', onUnlock, { once: true, passive: true });
+    document.addEventListener('click', onClick);
+    return () => {
+      window.removeEventListener('pointerdown', onUnlock);
+      window.removeEventListener('keydown', onUnlock);
+      document.removeEventListener('click', onClick);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!dailyBonusNotice) return undefined;
+    playSound('bonus');
     const id = setTimeout(() => clearDailyBonusNotice(), 6000);
     return () => clearTimeout(id);
   }, [dailyBonusNotice, clearDailyBonusNotice]);
 
   useEffect(() => {
     if (!newUserBonusNotice) return undefined;
+    playSound('bonus');
     const id = setTimeout(() => setNewUserBonusNotice(null), 6000);
     return () => clearTimeout(id);
   }, [newUserBonusNotice]);
@@ -326,6 +350,19 @@ export default function App() {
     <BrowserRouter>
       <nav className="arcade-topbar">
         <div className="topbar-left">
+          <Link
+            to="/"
+            aria-label="Gaming Arena Home"
+            style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, lineHeight: 0 }}
+          >
+            <img
+              src="/logo.svg"
+              alt=""
+              width="28"
+              height="28"
+              style={{ imageRendering: 'pixelated', display: 'block' }}
+            />
+          </Link>
           <Link to="/" className="topbar-wallet">
             {'\u{1FA99}'} {coins} / {maxCoins} {'\u2022'} {nextRefillText}
           </Link>
@@ -346,7 +383,59 @@ export default function App() {
             </span>
           )}
         </div>
-        <div className="topbar-right">{renderTopbarRight()}</div>
+        <div className="topbar-right">
+          <button
+            type="button"
+            data-sound-custom="true"
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            aria-pressed={muted}
+            title={muted ? 'Unmute' : 'Mute'}
+            onClick={() => {
+              const nextMuted = toggleSoundMute();
+              if (!nextMuted) playSound('coin');
+            }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              padding: '4px',
+              width: '28px',
+              height: '28px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: muted ? '#64748b' : '#22d3ee',
+              cursor: 'pointer',
+              flexShrink: 0,
+              lineHeight: 0,
+            }}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+              {muted ? (
+                <>
+                  <line x1="22" y1="9" x2="16" y2="15" />
+                  <line x1="16" y1="9" x2="22" y2="15" />
+                </>
+              ) : (
+                <>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                </>
+              )}
+            </svg>
+          </button>
+          {renderTopbarRight()}
+        </div>
       </nav>
 
       {newUserBonusNotice && (
@@ -459,6 +548,10 @@ export default function App() {
       {showLeaderboard && (
         <LeaderboardModal
           currentUserId={userId}
+          onOpenRules={() => {
+            setShowLeaderboard(false);
+            setShowCoinsGuide(true);
+          }}
           onClose={() => setShowLeaderboard(false)}
         />
       )}

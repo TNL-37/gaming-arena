@@ -57,9 +57,14 @@ Deno.serve(async (req) => {
 
     if (action === 'create') {
       const isPublic = body?.isPublic !== false;
+      const timeControl =
+        typeof body?.timeControl === 'string' && body.timeControl.trim()
+          ? body.timeControl.trim()
+          : '10|0';
       const { data, error } = await admin.rpc('online_create_chess_room', {
         p_user_id: user.id,
         p_is_public: isPublic,
+        p_time_control: timeControl,
       });
       if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(req, data);
@@ -80,6 +85,13 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
       });
       if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      if (data?.ok && data.room?.status === 'playing') {
+        await admin.from('room_presence').upsert({
+          room_code: data.room.code,
+          user_id: user.id,
+          last_seen_at: new Date().toISOString(),
+        }).then(() => null, () => null);
+      }
       return jsonResponse(req, data);
     }
 
@@ -154,10 +166,17 @@ Deno.serve(async (req) => {
       });
 
       if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      if (data?.ok) {
+        await admin.from('room_presence').upsert({
+          room_code: code,
+          user_id: user.id,
+          last_seen_at: new Date().toISOString(),
+        }).then(() => null, () => null);
+      }
       return jsonResponse(req, data);
     }
 
-    if (action === 'resign' || action === 'claim_timeout') {
+    if (action === 'resign' || action === 'claim_timeout' || action === 'claim_disconnect') {
       const { data, error } = await admin.rpc('online_finish_chess_room', {
         p_code: String(body?.code || ''),
         p_user_id: user.id,

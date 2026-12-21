@@ -71,6 +71,13 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
       });
       if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      if (data?.ok && data.room?.status === 'playing') {
+        await admin.from('room_presence').upsert({
+          room_code: data.room.code,
+          user_id: user.id,
+          last_seen_at: new Date().toISOString(),
+        }).then(() => null, () => null);
+      }
       return jsonResponse(req, data);
     }
 
@@ -189,6 +196,23 @@ Deno.serve(async (req) => {
         p_result: result,
       });
 
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      if (data?.ok) {
+        await admin.from('room_presence').upsert({
+          room_code: code,
+          user_id: user.id,
+          last_seen_at: new Date().toISOString(),
+        }).then(() => null, () => null);
+      }
+      return jsonResponse(req, data);
+    }
+
+    if (action === 'resign' || action === 'claim_timeout' || action === 'claim_disconnect') {
+      const { data, error } = await admin.rpc('online_finish_dots_room', {
+        p_code: String(body?.code || ''),
+        p_user_id: user.id,
+        p_action: action,
+      });
       if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
       return jsonResponse(req, data);
     }

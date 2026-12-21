@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
+import { playSound } from '../../soundEngine';
 import ResultModal from '../../components/ResultModal';
+import { useRoomPresence } from '../../useRoomPresence';
 import {
   PLAYER_SLOTS,
   SAFE_COORD_KEYS,
@@ -144,6 +146,7 @@ export default function LudoGame({
 
   const timersRef = useRef([]);
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const prevMoveCountRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.moveCount) || 0 : 0);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
 
@@ -194,13 +197,17 @@ export default function LudoGame({
   const applyOnlineRoom = useCallback((updated) => {
     if (!updated) {
       prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
       return;
     }
 
     const prev = prevStatusRef.current;
+    const prevMoves = prevMoveCountRef.current;
+    const nextMoves = Number(updated?.state?.moveCount) || 0;
     prevStatusRef.current = updated.status;
+    prevMoveCountRef.current = nextMoves;
 
     setOnlineRoom(updated);
     onActiveRoomChangeRef.current?.(updated);
@@ -208,13 +215,28 @@ export default function LudoGame({
     if (updated.status === 'playing') {
       setMode('online');
       setPhase('PLAYING');
-      if (prev !== 'playing') onSyncWalletRef.current?.();
+      if (prev !== 'playing') {
+        onSyncWalletRef.current?.();
+      } else if (nextMoves > prevMoves) {
+        const banner = String(updated?.state?.eventBanner || '');
+        if (banner.startsWith('CUT!') || banner.startsWith('HOME!')) {
+          playSound('capture');
+        } else if (
+          (updated?.state?.dice !== null && updated?.state?.dice !== undefined) ||
+          banner.includes('ROLLED')
+        ) {
+          playSound('dice');
+        } else {
+          playSound('move');
+        }
+      }
     } else if (updated.status === 'finished') {
       setMode('online');
       setPhase('OVER');
       if (prev !== 'finished') onSyncWalletRef.current?.();
     } else if (updated.status === 'cancelled') {
       prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
       setPhase('ONLINE_LOBBY');
@@ -304,6 +326,12 @@ export default function LudoGame({
   const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId;
   const turnElapsedSec = isOnline && onlineState.turnStartedAt ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000)) : 0;
   const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
+  const presence = useRoomPresence({
+    roomCode: onlineRoomCode,
+    players: activePlayers,
+    currentUserId,
+    enabled: isOnline && phase === 'PLAYING' && onlineRoom?.status === 'playing',
+  });
 
   const onlineMovable =
     isOnline && isMyOnlineTurn && activeDice !== null && !onlineBusy
@@ -334,6 +362,19 @@ export default function LudoGame({
     setOnlineBusy(false);
     if (res?.ok) applyOnlineRoom(res.room);
     else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Opponent still has time left.');
+  };
+
+  const handleClaimDisconnect = async () => {
+    if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
+    setOnlineBusy(true);
+    setOnlineError('');
+    const res = await callLudoServer({ action: 'claim_disconnect', code: onlineRoomCode });
+    setOnlineBusy(false);
+    if (res?.ok) applyOnlineRoom(res.room);
+    else if (res?.error === 'account_banned') setOnlineError('Your account has been suspended.');
+    else if (res?.error === 'disconnect_grace_active' && Number.isFinite(res?.remaining_ms)) {
+      setOnlineError(`Disconnect grace active (${Math.ceil(res.remaining_ms / 1000)}s left).`);
+    } else setOnlineError('An opponent is still connected.');
   };
 
   const startGame = () => {
@@ -404,8 +445,11 @@ export default function LudoGame({
         if (won) {
           setPhase('OVER');
           onMatchEnd?.(!actor.isBot);
-        } else if (!extraTurn) {
-          setTurnIdx((curTurnIdx + 1) % nextPlayers.length);
+        } else {
+          playSound(captured || reachedHome ? 'capture' : 'move');
+          if (!extraTurn) {
+            setTurnIdx((curTurnIdx + 1) % nextPlayers.length);
+          }
         }
       }, seq.length * 110 + 90);
       timersRef.current.push(doneId);
@@ -440,6 +484,7 @@ export default function LudoGame({
     const localCurrent = players[turnIdx];
     if (!localCurrent || rolling || animating || dice !== null) return;
     setRolling(true);
+    playSound('dice');
     const rolled = Math.floor(Math.random() * 6) + 1;
 
     const id = setTimeout(() => {
@@ -749,6 +794,30 @@ export default function LudoGame({
         </div>
       </div>
 
+      {isOnline && phase === 'PLAYING' && presence.disconnectedOpponents.length > 0 && (
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '480px',
+            background: '#451a03',
+            border: '2px solid #facc15',
+            color: '#fef08a',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '8px',
+            lineHeight: 1.5,
+            padding: '8px 10px',
+            textAlign: 'center',
+          }}
+        >
+          {'\u26A0\uFE0F'} {presence.disconnectedOpponents.map((d) => `@${d.username}`).join(', ')} DISCONNECTED {'\u2022'}{' '}
+          {presence.canClaimDisconnect
+            ? 'WIN READY TO CLAIM'
+            : activePlayers.length === 2
+              ? `CLAIM WIN IN ${presence.claimRemainingSec}s`
+              : 'WAITING FOR ALL OPPONENTS'}
+        </div>
+      )}
+
       {onlineError && (
         <div style={{ color: '#fecdd3', fontFamily: 'var(--font-pixel)', fontSize: '9px' }}>
           {onlineError}
@@ -880,6 +949,17 @@ export default function LudoGame({
               disabled={onlineBusy}
             >
               CLAIM WIN (TIMEOUT)
+            </button>
+          )}
+          {presence.canClaimDisconnect && (
+            <button
+              type="button"
+              className="pixel-tab"
+              style={{ borderColor: '#facc15', color: '#facc15' }}
+              onClick={handleClaimDisconnect}
+              disabled={onlineBusy}
+            >
+              CLAIM WIN (DISCONNECTED)
             </button>
           )}
           {activePlayers.length === 2 && (

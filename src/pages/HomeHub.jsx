@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GAMES } from '../data/games';
+import { playSound } from '../soundEngine';
 
 export default function HomeHub({
   coins,
@@ -16,10 +17,20 @@ export default function HomeHub({
 }) {
   const [filter, setFilter] = useState('all');
   const navigate = useNavigate();
+  const signInTimerRef = useRef(null);
 
   useEffect(() => {
     onRefreshActiveRooms?.();
   }, [onRefreshActiveRooms]);
+
+  useEffect(() => {
+    return () => {
+      if (signInTimerRef.current) {
+        clearTimeout(signInTimerRef.current);
+        signInTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const visibleGames =
     filter === 'all' ? GAMES : GAMES.filter((g) => g.mode === filter);
@@ -29,7 +40,12 @@ export default function HomeHub({
 
   const handlePlay = (game) => {
     if (lockState === 'signed_out') {
-      onSignIn();
+      playSound('locked');
+      if (signInTimerRef.current) return;
+      signInTimerRef.current = setTimeout(() => {
+        signInTimerRef.current = null;
+        onSignIn?.();
+      }, 240);
       return;
     }
     if (lockState === 'profile_error') {
@@ -45,6 +61,18 @@ export default function HomeHub({
   return (
     <main className="arena-container">
       <header className="hero-banner">
+        <img
+          src="/logo.svg"
+          alt="Gaming Arena logo"
+          width="72"
+          height="72"
+          style={{
+            display: 'block',
+            margin: '0 auto 12px',
+            imageRendering: 'pixelated',
+            filter: 'drop-shadow(0 6px 0 rgba(0, 0, 0, 0.55))',
+          }}
+        />
         <div className="hero-kicker">{'\u2605'} ARCADE {'\u2605'}</div>
         <h1 className="hero-title">GAMING ARENA</h1>
         <div className="hero-subtitle">
@@ -182,7 +210,7 @@ export default function HomeHub({
           onClick={onOpenCoinsGuide}
           style={{ borderColor: '#facc15', color: '#facc15' }}
         >
-          {'\u{1FA99}'} HOW COINS WORK
+          {'\u{1FA99}'} COINS &amp; TROPHIES
         </button>
       </div>
 
@@ -231,6 +259,7 @@ export default function HomeHub({
               <button
                 type="button"
                 className="pixel-btn"
+                data-sound-custom={lockState === 'signed_out' ? 'true' : undefined}
                 disabled={btnDisabled}
                 onClick={() => handlePlay(game)}
               >

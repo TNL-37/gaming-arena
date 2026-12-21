@@ -4,6 +4,19 @@ import { supabase } from '../supabaseClient';
 
 const PAGE_SIZE = 50;
 
+const GAME_LABELS = {
+  snake: 'Snake',
+  '2048': '2048',
+  minesweeper: 'Minesweeper',
+  sudoku: 'Sudoku',
+  solitaire: 'Solitaire',
+  ludo: 'Ludo',
+  'dots-and-boxes': 'Dots & Boxes',
+  chess: 'Chess',
+};
+
+const METRICS_WINDOWS = [7, 14, 30];
+
 const TIMEZONE_OPTIONS = [
   'UTC',
   'Asia/Kolkata',
@@ -69,7 +82,7 @@ export default function AdminDashboard({
   onWalletChanged,
   onRoomsChanged,
 }) {
-  const [tab, setTab] = useState('users'); // 'users' | 'blocked' | 'settings' | 'rooms'
+  const [tab, setTab] = useState('users'); // 'users' | 'metrics' | 'blocked' | 'settings' | 'rooms'
   const [loadingManual, setLoadingManual] = useState(false);
   const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState('');
@@ -113,10 +126,23 @@ export default function AdminDashboard({
   const [busyRoomCode, setBusyRoomCode] = useState('');
   const [confirmRefundCode, setConfirmRefundCode] = useState('');
 
+  // Usage metrics state (lazy-loaded on Metrics tab)
+  const [metricsDays, setMetricsDays] = useState(14);
+  const [metricsChartKey, setMetricsChartKey] = useState('total_matches'); // 'dau' | 'total_matches' | 'signups'
+  const [metrics, setMetrics] = useState(null);
+  const [metricsLoadedKey, setMetricsLoadedKey] = useState(null);
+  const [metricsLoadingManual, setMetricsLoadingManual] = useState(false);
+  const [metricsError, setMetricsError] = useState('');
+
   const shouldLoad = Boolean(supabase && lockState === 'ready' && isAdmin);
   const trimmedSearch = debouncedSearch.trim();
   const requestKey = `${pageOffset}:${trimmedSearch}`;
   const loading = shouldLoad && (loadingManual || loadedKey !== requestKey);
+
+  const shouldLoadMetrics = Boolean(shouldLoad && tab === 'metrics');
+  const metricsRequestKey = `${metricsDays}`;
+  const metricsLoading =
+    shouldLoadMetrics && (metricsLoadingManual || metricsLoadedKey !== metricsRequestKey);
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -193,6 +219,110 @@ export default function AdminDashboard({
       cancelled = true;
     };
   }, [shouldLoad, pageOffset, trimmedSearch, requestKey]);
+
+  const loadMetrics = useCallback(async (opts = {}) => {
+    if (!supabase || !isAdmin) return;
+    const targetDays = opts.days ?? metricsDays;
+    const targetKey = `${targetDays}`;
+    setMetricsLoadingManual(true);
+    setMetricsError('');
+    try {
+      const { data, error: qErr } = await supabase.rpc('admin_get_usage_metrics', {
+        p_days: targetDays,
+      });
+      if (qErr || !data?.ok) {
+        setMetricsError(qErr?.message || 'Could not load usage metrics.');
+        return;
+      }
+      setMetrics(data);
+    } catch {
+      setMetricsError('Network error loading usage metrics.');
+    } finally {
+      setMetricsLoadedKey(targetKey);
+      setMetricsLoadingManual(false);
+    }
+  }, [isAdmin, metricsDays]);
+
+  useEffect(() => {
+    if (!shouldLoadMetrics) return undefined;
+    let cancelled = false;
+
+    async function runLoadMetrics() {
+      try {
+        const { data, error: qErr } = await supabase.rpc('admin_get_usage_metrics', {
+          p_days: metricsDays,
+        });
+        if (cancelled) return;
+        if (qErr || !data?.ok) {
+          setMetricsError(qErr?.message || 'Could not load usage metrics.');
+          return;
+        }
+        setMetricsError('');
+        setMetrics(data);
+      } catch {
+        if (!cancelled) setMetricsError('Network error loading usage metrics.');
+      } finally {
+        if (!cancelled) setMetricsLoadedKey(metricsRequestKey);
+      }
+    }
+
+    runLoadMetrics();
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldLoadMetrics, metricsDays, metricsRequestKey]);
+
+  const handleExportMetricsCsv = () => {
+    if (!metrics) return;
+    const lines = [];
+    lines.push([`Gaming Arena Usage Metrics (${metrics.days}d, TZ: ${metrics.timezone || 'UTC'})`].map(csvCell).join(','));
+    lines.push('');
+    lines.push(['PER-GAME BREAKDOWN'].map(csvCell).join(','));
+    lines.push(
+      ['game_id', 'total_matches', 'solo_bot_matches', 'local_pvp_matches', 'solo_wins', 'solo_losses', 'solo_win_rate_pct', 'online_matches', 'online_draws', 'unique_players', 'coins_wagered', 'coins_paid', 'net_coins', 'all_time_trophies']
+        .map(csvCell)
+        .join(',')
+    );
+    (metrics.by_game || []).forEach((g) => {
+      lines.push(
+        [
+          g.game_id,
+          g.total_matches ?? 0,
+          g.solo_matches ?? 0,
+          g.local_pvp_matches ?? 0,
+          g.solo_wins ?? 0,
+          g.solo_losses ?? 0,
+          g.solo_win_rate ?? '',
+          g.online_matches ?? 0,
+          g.online_draws ?? 0,
+          g.unique_players ?? 0,
+          g.coins_wagered ?? 0,
+          g.coins_paid ?? 0,
+          g.net_coins ?? 0,
+          g.all_time_trophies ?? 0,
+        ]
+          .map(csvCell)
+          .join(',')
+      );
+    });
+    lines.push('');
+    lines.push(['DAILY ACTIVITY'].map(csvCell).join(','));
+    lines.push(['date', 'dau', 'total_matches', 'solo_matches', 'online_matches', 'signups', 'wagered', 'payout'].map(csvCell).join(','));
+    (metrics.daily_series || []).forEach((d) => {
+      lines.push(
+        [d.date, d.dau ?? 0, d.total_matches ?? 0, d.solo_matches ?? 0, d.online_matches ?? 0, d.signups ?? 0, d.wagered ?? 0, d.payout ?? 0]
+          .map(csvCell)
+          .join(',')
+      );
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gaming-arena-metrics-${metrics.days}d-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     if (!editingUser && !banTarget) return undefined;
@@ -652,10 +782,10 @@ export default function AdminDashboard({
           type="button"
           className="pixel-tab pixel-tab-sm"
           style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
-          onClick={() => loadDashboard()}
-          disabled={loading}
+          onClick={() => (tab === 'metrics' ? loadMetrics() : loadDashboard())}
+          disabled={tab === 'metrics' ? metricsLoading : loading}
         >
-          {loading ? 'LOADING...' : 'REFRESH'}
+          {(tab === 'metrics' ? metricsLoading : loading) ? 'LOADING...' : 'REFRESH'}
         </button>
       </div>
 
@@ -742,6 +872,13 @@ export default function AdminDashboard({
           onClick={() => setTab('users')}
         >
           USERS ({totalMatching})
+        </button>
+        <button
+          type="button"
+          className={`pixel-tab ${tab === 'metrics' ? 'active' : ''}`}
+          onClick={() => setTab('metrics')}
+        >
+          METRICS
         </button>
         <button
           type="button"
@@ -998,6 +1135,408 @@ export default function AdminDashboard({
                 Note: Missing 1 full calendar day resets a player&apos;s login streak to 1 (not 0) on their next visit; win streak only resets on a loss. Filter/sort/CSV apply to the current page.
               </p>
             </>
+          )}
+        </section>
+      )}
+
+      {tab === 'metrics' && (
+        <section
+          style={{
+            background: '#131b36',
+            border: '3px solid #22d3ee',
+            padding: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '18px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#22d3ee' }}>
+                WINDOW:
+              </span>
+              {METRICS_WINDOWS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`pixel-tab pixel-tab-sm ${metricsDays === d ? 'active' : ''}`}
+                  onClick={() => setMetricsDays(d)}
+                  disabled={metricsLoading}
+                >
+                  {d}D
+                </button>
+              ))}
+              {metrics?.timezone && (
+                <span style={{ color: '#94a3b8', fontSize: '15px' }}>
+                  TZ: {metrics.timezone}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              style={{ borderColor: '#22c55e', color: '#22c55e' }}
+              onClick={handleExportMetricsCsv}
+              disabled={!metrics}
+            >
+              EXPORT CSV
+            </button>
+          </div>
+
+          {metricsError && (
+            <div
+              style={{
+                background: '#7f1d1d',
+                border: '2px solid #f43f5e',
+                color: '#fecdd3',
+                padding: '10px 12px',
+                fontFamily: 'var(--font-pixel)',
+                fontSize: '9px',
+                textAlign: 'center',
+              }}
+            >
+              {metricsError}
+            </div>
+          )}
+
+          {metricsLoading && !metrics ? (
+            <p style={{ color: '#94a3b8', fontFamily: 'var(--font-pixel)', fontSize: '10px', textAlign: 'center', padding: '24px 0' }}>
+              LOADING USAGE METRICS...
+            </p>
+          ) : metrics ? (
+            <>
+              {(() => {
+                const ret = metrics.retention || {};
+                const econ = metrics.economy || {};
+                const ob = metrics.online_breakdown || {};
+                const outcomes = ob.outcomes || {};
+                const cats = ob.chess_categories || {};
+                const series = Array.isArray(metrics.daily_series) ? metrics.daily_series : [];
+                const chartMax = Math.max(
+                  1,
+                  ...series.map((row) => Number(row[metricsChartKey]) || 0)
+                );
+                const chartColor =
+                  metricsChartKey === 'dau'
+                    ? '#22d3ee'
+                    : metricsChartKey === 'signups'
+                      ? '#22c55e'
+                      : '#facc15';
+                const chartSum = series.reduce(
+                  (acc, row) => acc + (Number(row[metricsChartKey]) || 0),
+                  0
+                );
+                const netSink = Number(econ.net_coin_sink) || 0;
+
+                return (
+                  <>
+                    <div className="stats-grid">
+                      <div className="stat-box">
+                        <div className="stat-label">DAU / WAU</div>
+                        <div className="stat-value" style={{ color: '#22d3ee' }}>
+                          {ret.dau_wau_ratio ?? 0}%
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          {ret.dau ?? 0} of {ret.wau ?? 0}
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">DAU / MAU</div>
+                        <div className="stat-value" style={{ color: '#a855f7' }}>
+                          {ret.dau_mau_ratio ?? 0}%
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          {ret.dau ?? 0} of {ret.mau ?? 0}
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">RETURNING 7D</div>
+                        <div className="stat-value" style={{ color: '#22c55e' }}>
+                          {ret.returning_7d ?? 0}
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          +{ret.new_signups ?? 0} signups ({metrics.days}d)
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">MATCHES ({metrics.days}D)</div>
+                        <div className="stat-value" style={{ color: '#facc15' }}>
+                          {Number(econ.total_matches || 0).toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          {econ.solo_matches ?? 0} solo/bot {'\u2022'} {econ.online_matches ?? 0} online
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">COINS WAGERED</div>
+                        <div className="stat-value">
+                          {Number(econ.total_wagered || 0).toLocaleString()}
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          paid: {Number(econ.total_payout || 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="stat-box">
+                        <div className="stat-label">NET COIN FLOW</div>
+                        <div
+                          className="stat-value"
+                          style={{ color: netSink >= 0 ? '#22c55e' : '#f43f5e' }}
+                        >
+                          {netSink >= 0 ? `-${netSink.toLocaleString()}` : `+${Math.abs(netSink).toLocaleString()}`}
+                        </div>
+                        <div style={{ fontSize: '13px', color: '#94a3b8', marginTop: '2px' }}>
+                          {netSink >= 0 ? 'net sink' : 'net faucet'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        background: '#0b1021',
+                        border: '2px solid #263566',
+                        padding: '14px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '8px',
+                          marginBottom: '12px',
+                        }}
+                      >
+                        <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: chartColor }}>
+                          DAILY TREND ({metrics.days}D) {'\u2022'} {metricsChartKey === 'dau' ? 'PEAK' : 'SUM'}{' '}
+                          {metricsChartKey === 'dau' ? chartMax : chartSum}
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className={`pixel-tab pixel-tab-sm ${metricsChartKey === 'total_matches' ? 'active' : ''}`}
+                            onClick={() => setMetricsChartKey('total_matches')}
+                          >
+                            MATCHES
+                          </button>
+                          <button
+                            type="button"
+                            className={`pixel-tab pixel-tab-sm ${metricsChartKey === 'dau' ? 'active' : ''}`}
+                            onClick={() => setMetricsChartKey('dau')}
+                          >
+                            DAU
+                          </button>
+                          <button
+                            type="button"
+                            className={`pixel-tab pixel-tab-sm ${metricsChartKey === 'signups' ? 'active' : ''}`}
+                            onClick={() => setMetricsChartKey('signups')}
+                          >
+                            SIGNUPS
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-end',
+                          gap: '4px',
+                          height: '150px',
+                          overflowX: 'auto',
+                          paddingBottom: '4px',
+                          borderBottom: '2px solid #263566',
+                        }}
+                      >
+                        {series.map((row) => {
+                          const val = Number(row[metricsChartKey]) || 0;
+                          const pct = val > 0 ? Math.max(6, Math.round((val / chartMax) * 100)) : 2;
+                          const shortDate = String(row.date || '').slice(5);
+                          return (
+                            <div
+                              key={row.date}
+                              title={`${row.date}: ${val} ${metricsChartKey === 'dau' ? 'active users' : metricsChartKey === 'signups' ? 'signups' : 'matches'} (${row.solo_matches} solo, ${row.online_matches} online)`}
+                              style={{
+                                flex: '1 0 18px',
+                                height: '100%',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'flex-end',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              {val > 0 && (
+                                <span style={{ fontSize: '12px', color: '#cbd5e1', lineHeight: 1 }}>
+                                  {val}
+                                </span>
+                              )}
+                              <div
+                                style={{
+                                  width: '100%',
+                                  maxWidth: '28px',
+                                  height: `${pct}%`,
+                                  background: val > 0 ? chartColor : '#1e293b',
+                                  border: val > 0 ? '1px solid #0b1021' : 'none',
+                                }}
+                              />
+                              <span style={{ fontSize: '11px', color: '#64748b', whiteSpace: 'nowrap' }}>
+                                {shortDate}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h2 style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#facc15', marginBottom: '10px' }}>
+                        PER-GAME BREAKDOWN ({metrics.days}D)
+                      </h2>
+                      <div className="table-scroll">
+                        <table className="coin-table">
+                          <thead>
+                            <tr>
+                              <th>GAME</th>
+                              <th>TOTAL</th>
+                              <th>SOLO / BOT</th>
+                              <th>ONLINE</th>
+                              <th>PLAYERS</th>
+                              <th>SOLO WIN %</th>
+                              <th>WAGERED</th>
+                              <th>PAID OUT</th>
+                              <th>ALL-TIME {'\u{1F3C6}'}</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(metrics.by_game || []).map((g) => (
+                              <tr key={g.game_id}>
+                                <td>{GAME_LABELS[g.game_id] || g.game_id}</td>
+                                <td style={{ color: '#facc15' }}>{Number(g.total_matches || 0).toLocaleString()}</td>
+                                <td>
+                                  {Number(g.solo_matches || 0).toLocaleString()}
+                                  {g.local_pvp_matches > 0 ? (
+                                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+                                      {g.local_pvp_matches} local PvP
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td>
+                                  {Number(g.online_matches || 0).toLocaleString()}
+                                  {g.online_draws > 0 ? (
+                                    <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+                                      {g.online_draws} draw/tie
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td>{Number(g.unique_players || 0).toLocaleString()}</td>
+                                <td>
+                                  {g.solo_win_rate !== null && g.solo_win_rate !== undefined
+                                    ? `${g.solo_win_rate}%`
+                                    : '\u2014'}
+                                </td>
+                                <td>{Number(g.coins_wagered || 0).toLocaleString()}</td>
+                                <td>{Number(g.coins_paid || 0).toLocaleString()}</td>
+                                <td>{Number(g.all_time_trophies || 0).toLocaleString()}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                        gap: '14px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          background: '#0b1021',
+                          border: '2px solid #263566',
+                          padding: '14px',
+                        }}
+                      >
+                        <h3 style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#22d3ee', marginBottom: '10px' }}>
+                          ONLINE ROOMS &amp; OUTCOMES ({metrics.days}D)
+                        </h3>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px 12px', fontSize: '17px' }}>
+                          <span style={{ color: '#cbd5e1' }}>Completion rate</span>
+                          <span style={{ color: '#22c55e' }}>
+                            {ob.completion_rate !== null && ob.completion_rate !== undefined
+                              ? `${ob.completion_rate}%`
+                              : '\u2014'}
+                          </span>
+                          <span style={{ color: '#cbd5e1' }}>Finished / Cancelled</span>
+                          <span>{ob.finished ?? 0} / {ob.cancelled ?? 0}</span>
+                          <span style={{ color: '#cbd5e1' }}>Playing / Waiting</span>
+                          <span>{ob.playing ?? 0} / {ob.waiting ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Normal win</span>
+                          <span>{outcomes.normal_win ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Resigned</span>
+                          <span>{outcomes.resigned ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Timed out / Flagged</span>
+                          <span>{outcomes.timed_out ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Disconnected</span>
+                          <span style={{ color: '#facc15' }}>{outcomes.disconnected ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Draws / Ties</span>
+                          <span>{outcomes.draws_ties ?? 0}</span>
+                          <span style={{ color: '#94a3b8' }}>Chess (Bullet / Blitz / Rapid)</span>
+                          <span>{cats.bullet ?? 0} / {cats.blitz ?? 0} / {cats.rapid ?? 0}</span>
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          background: '#0b1021',
+                          border: '2px solid #263566',
+                          padding: '14px',
+                        }}
+                      >
+                        <h3 style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#10b981', marginBottom: '10px' }}>
+                          CHESS ELO BY CATEGORY (ALL-TIME)
+                        </h3>
+                        <table className="coin-table">
+                          <thead>
+                            <tr>
+                              <th>CAT</th>
+                              <th>PLAYERS</th>
+                              <th>MATCHES</th>
+                              <th>AVG</th>
+                              <th>MAX</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(metrics.chess_elo || []).map((row) => (
+                              <tr key={row.category}>
+                                <td>{String(row.category || '').toUpperCase()}</td>
+                                <td>{row.ranked_players ?? 0}</td>
+                                <td>{row.rated_matches ?? 0}</td>
+                                <td style={{ color: '#facc15' }}>{row.avg_rating ?? '\u2014'}</td>
+                                <td>{row.max_rating ?? '\u2014'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </>
+          ) : (
+            <p style={{ color: '#94a3b8', fontSize: '19px', textAlign: 'center', padding: '18px 0' }}>
+              No usage metrics available yet.
+            </p>
           )}
         </section>
       )}

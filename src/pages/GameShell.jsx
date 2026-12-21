@@ -1,5 +1,7 @@
 import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
 import { Link } from 'react-router-dom';
+import { TROPHY_ROWS } from '../data/games';
+import { playSound } from '../soundEngine';
 
 const SnakeGame = lazy(() => import('../games/snake/SnakeGame'));
 const Game2048 = lazy(() => import('../games/game2048/Game2048'));
@@ -47,6 +49,16 @@ export default function GameShell({
   const mountedRef = useRef(true);
   const pendingTicketRef = useRef(null);
   const hasSettledMatchRef = useRef(false);
+  const signInTimerRef = useRef(null);
+
+  const handleLockedSignIn = useCallback(() => {
+    playSound('locked');
+    if (signInTimerRef.current) return;
+    signInTimerRef.current = setTimeout(() => {
+      signInTimerRef.current = null;
+      onSignIn?.();
+    }, 240);
+  }, [onSignIn]);
 
   const handleRoomChange = useCallback(
     (room) => onActiveRoomChange?.(game.id, room),
@@ -57,6 +69,10 @@ export default function GameShell({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (signInTimerRef.current) {
+        clearTimeout(signInTimerRef.current);
+        signInTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -171,6 +187,7 @@ export default function GameShell({
               : 'LOCAL MATCH \u2022 \u{1F3C6} 0 TROPHIES',
           });
         } else if (won) {
+          playSound('coin');
           setRewardBanner({
             tone: 'win',
             text: `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK \u2022 ${formatTrophyDelta(trophyDelta)})`,
@@ -185,6 +202,7 @@ export default function GameShell({
       }
 
       if (won) {
+        playSound('coin');
         const { payout, multiplier, streak } = onRecordLocalWin(game.cost);
         setRewardBanner({
           tone: 'win',
@@ -299,7 +317,8 @@ export default function GameShell({
         <button
           type="button"
           className="pixel-btn"
-          onClick={onSignIn}
+          data-sound-custom="true"
+          onClick={handleLockedSignIn}
           style={{ '--card-color': '#facc15' }}
         >
           SIGN IN WITH GOOGLE
@@ -406,6 +425,9 @@ export default function GameShell({
 
   const waitingForRoomCheck = isCloudMode && game.mode === 'multi' && !activeRoomsLoaded;
   const showGame = entered || Boolean(activeRoom) || (lockState === 'ready' && coins >= game.cost);
+  const trophyRule = TROPHY_ROWS.find(
+    (row) => row.game.toLowerCase() === game.title.toLowerCase()
+  );
 
   return (
     <div className="game-page">
@@ -515,6 +537,42 @@ export default function GameShell({
                 <li key={i}>{line}</li>
               ))}
             </ul>
+
+            {trophyRule && (
+              <div
+                style={{
+                  marginTop: '16px',
+                  padding: '12px 14px',
+                  background: '#0b1021',
+                  border: `2px solid ${game.color}`,
+                  textAlign: 'left',
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: 'var(--font-pixel)',
+                    fontSize: '9px',
+                    color: '#facc15',
+                    marginBottom: '8px',
+                    letterSpacing: '0.5px',
+                  }}
+                >
+                  {'\u{1F3C6}'} TROPHY RULES ({game.title})
+                </div>
+                <div style={{ color: '#e2e8f0', fontSize: '18px', lineHeight: 1.35 }}>
+                  <div>
+                    <span style={{ color: '#94a3b8' }}>Modes:</span> {trophyRule.mode}
+                  </div>
+                  <div style={{ marginTop: '4px' }}>
+                    <span style={{ color: '#94a3b8' }}>Win / Loss:</span>{' '}
+                    <span style={{ color: '#facc15' }}>{trophyRule.trophies}</span>
+                  </div>
+                  <div style={{ color: '#94a3b8', fontSize: '15px', marginTop: '6px' }}>
+                    Entry: {'\u{1FA99}'} {trophyRule.fee} {'\u2022'} Floor at 0 {'\u2022'} Draws &amp; local PvP = 0
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

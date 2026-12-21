@@ -3,9 +3,13 @@ import { supabase } from '../supabaseClient';
 
 async function fetchPublicRooms(gameId) {
   if (!supabase) return { data: [], error: null };
+  const cols =
+    gameId === 'chess'
+      ? 'code, host_id, entry_cost, players, status, updated_at, is_public, state'
+      : 'code, host_id, entry_cost, players, status, updated_at, is_public';
   return supabase
     .from('game_rooms')
-    .select('code, host_id, entry_cost, players, status, updated_at, is_public')
+    .select(cols)
     .eq('game_id', gameId)
     .eq('status', 'waiting')
     .eq('is_public', true)
@@ -24,6 +28,10 @@ export default function OnlineLobby({
   onCallServer,
   onSyncWallet,
   onBack,
+  extraCreatePayload = null,
+  renderCreateExtras = null,
+  formatRoomMeta = null,
+  renderWaitingMeta = null,
 }) {
   const [publicRooms, setPublicRooms] = useState([]);
   const [joinCode, setJoinCode] = useState('');
@@ -81,16 +89,21 @@ export default function OnlineLobby({
     if (busy) return;
     setBusy(true);
     setError('');
-    const res = await onCallServer({ action: 'create', isPublic });
+    const payload = extraCreatePayload
+      ? { action: 'create', isPublic, ...extraCreatePayload }
+      : { action: 'create', isPublic };
+    const res = await onCallServer(payload);
     setBusy(false);
     if (!res?.ok) {
       if (res?.error === 'account_banned') onSyncWallet?.();
       setError(
         res?.error === 'account_banned'
           ? 'Your account has been suspended.'
-          : res?.error === 'insufficient_coins'
-            ? `Need ${entryCost} coins to host a room.`
-            : 'Could not create room. Please try again.'
+          : res?.error === 'invalid_time_control'
+            ? 'Invalid time control selected.'
+            : res?.error === 'insufficient_coins'
+              ? `Need ${entryCost} coins to host a room.`
+              : 'Could not create room. Please try again.'
       );
       return;
     }
@@ -139,6 +152,7 @@ export default function OnlineLobby({
   };
 
   if (activeRoom && activeRoom.status === 'waiting') {
+    const waitingMeta = renderWaitingMeta ? renderWaitingMeta(activeRoom) : null;
     return (
       <div
         style={{
@@ -163,6 +177,17 @@ export default function OnlineLobby({
         >
           WAITING FOR OPPONENT...
         </div>
+        {waitingMeta && (
+          <div
+            style={{
+              fontFamily: 'var(--font-pixel)',
+              fontSize: '9px',
+              color: '#22d3ee',
+            }}
+          >
+            {waitingMeta}
+          </div>
+        )}
         <p style={{ color: '#cbd5e1', fontSize: '19px', lineHeight: 1.35 }}>
           Share this room code with a friend (coins are charged only when they join):
         </p>
@@ -252,6 +277,7 @@ export default function OnlineLobby({
             {isPublic ? 'PUBLIC' : 'PRIVATE'}
           </button>
         </div>
+        {renderCreateExtras ? renderCreateExtras() : null}
         <button
           type="button"
           className="pixel-btn"
@@ -341,6 +367,7 @@ export default function OnlineLobby({
             {publicRooms.map((room) => {
               const hostName = room.players?.[0]?.username || 'player';
               const isMine = room.host_id === currentUserId;
+              const extraMeta = formatRoomMeta ? formatRoomMeta(room) : null;
               return (
                 <div
                   key={room.code}
@@ -359,8 +386,9 @@ export default function OnlineLobby({
                     <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#f8fafc' }}>
                       @{hostName}
                     </div>
-                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '4px' }}>
+                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '4px', lineHeight: 1.4 }}>
                       CODE: {room.code} {'\u2022'} {'\u{1FA99}'} {room.entry_cost}
+                      {extraMeta ? ` \u2022 ${extraMeta}` : ''}
                     </div>
                   </div>
                   <button

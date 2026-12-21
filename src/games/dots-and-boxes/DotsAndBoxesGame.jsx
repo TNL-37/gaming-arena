@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
+import { playSound } from '../../soundEngine';
 import ResultModal from '../../components/ResultModal';
+import { useRoomPresence } from '../../useRoomPresence';
 import {
   DEFAULT_PLAYERS,
   BOARD_SIZES,
@@ -83,6 +85,8 @@ export default function DotsAndBoxesGame({
   }
 
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
+  const prevMoveCountRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.moveCount) || 0 : 0);
+  const prevScoreTotalRef = useRef(hasInitialOnline && Array.isArray(initialRoom?.players) ? initialRoom.players.reduce((s, p) => s + (Number(p.score) || 0), 0) : 0);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
 
@@ -117,13 +121,24 @@ export default function DotsAndBoxesGame({
   const applyOnlineRoom = useCallback((updated) => {
     if (!updated) {
       prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
+      prevScoreTotalRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
       return;
     }
 
     const prev = prevStatusRef.current;
+    const prevMoves = prevMoveCountRef.current;
+    const prevScore = prevScoreTotalRef.current;
+    const nextMoves = Number(updated?.state?.moveCount) || 0;
+    const nextScore = Array.isArray(updated?.players)
+      ? updated.players.reduce((sum, p) => sum + (Number(p.score) || 0), 0)
+      : 0;
+
     prevStatusRef.current = updated.status;
+    prevMoveCountRef.current = nextMoves;
+    prevScoreTotalRef.current = nextScore;
 
     setOnlineRoom(updated);
     onActiveRoomChangeRef.current?.(updated);
@@ -131,13 +146,19 @@ export default function DotsAndBoxesGame({
     if (updated.status === 'playing') {
       setMode('online');
       setPhase('PLAYING');
-      if (prev !== 'playing') onSyncWalletRef.current?.();
+      if (prev !== 'playing') {
+        onSyncWalletRef.current?.();
+      } else if (nextMoves > prevMoves) {
+        playSound(nextScore > prevScore ? 'capture' : 'move');
+      }
     } else if (updated.status === 'finished') {
       setMode('online');
       setPhase('OVER');
       if (prev !== 'finished') onSyncWalletRef.current?.();
     } else if (updated.status === 'cancelled') {
       prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
+      prevScoreTotalRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
       setPhase('ONLINE_LOBBY');
@@ -228,6 +249,12 @@ export default function DotsAndBoxesGame({
   const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId;
   const turnElapsedSec = isOnline && onlineState.turnStartedAt ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000)) : 0;
   const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
+  const presence = useRoomPresence({
+    roomCode: onlineRoomCode,
+    players: activePlayers,
+    currentUserId,
+    enabled: isOnline && phase === 'PLAYING' && onlineRoom?.status === 'playing',
+  });
 
   useEffect(() => {
     if (!isOnline || phase !== 'PLAYING') return undefined;
@@ -253,6 +280,19 @@ export default function DotsAndBoxesGame({
     setOnlineBusy(false);
     if (res?.ok) applyOnlineRoom(res.room);
     else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Opponent still has time left.');
+  };
+
+  const handleClaimDisconnect = async () => {
+    if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
+    setOnlineBusy(true);
+    setOnlineError('');
+    const res = await callDotsServer({ action: 'claim_disconnect', code: onlineRoomCode });
+    setOnlineBusy(false);
+    if (res?.ok) applyOnlineRoom(res.room);
+    else if (res?.error === 'account_banned') setOnlineError('Your account has been suspended.');
+    else if (res?.error === 'disconnect_grace_active' && Number.isFinite(res?.remaining_ms)) {
+      setOnlineError(`Disconnect grace active (${Math.ceil(res.remaining_ms / 1000)}s left).`);
+    } else setOnlineError('Opponent is still connected.');
   };
 
   const startGame = () => {
@@ -311,6 +351,9 @@ export default function DotsAndBoxesGame({
       const result = applyLineMove(board, players, turnIdx, gridSize, type, r, c);
       if (!result) return;
 
+      const prevScoreTotal = players.reduce((sum, p) => sum + (Number(p.score) || 0), 0);
+      const nextScoreTotal = result.players.reduce((sum, p) => sum + (Number(p.score) || 0), 0);
+
       setBoard(result.board);
       setPlayers(result.players);
 
@@ -322,6 +365,7 @@ export default function DotsAndBoxesGame({
           onMatchEnd?.(!winners[0].isBot);
         }
       } else {
+        playSound(nextScoreTotal > prevScoreTotal ? 'capture' : 'move');
         setTurnIdx(result.nextTurnIdx);
       }
     },
@@ -605,6 +649,26 @@ export default function DotsAndBoxesGame({
         </div>
       )}
 
+      {isOnline && phase === 'PLAYING' && presence.disconnectedOpponents.length > 0 && (
+        <div
+          style={{
+            width: '100%',
+            maxWidth: `${maxBoardPx}px`,
+            background: '#451a03',
+            border: '2px solid #facc15',
+            color: '#fef08a',
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '8px',
+            lineHeight: 1.5,
+            padding: '8px 10px',
+            textAlign: 'center',
+          }}
+        >
+          {'\u26A0\uFE0F'} @{presence.disconnectedOpponents[0].username} DISCONNECTED {'\u2022'}{' '}
+          {presence.canClaimDisconnect ? 'WIN READY TO CLAIM' : `CLAIM WIN IN ${presence.claimRemainingSec}s`}
+        </div>
+      )}
+
       {onlineError && (
         <div style={{ color: '#fecdd3', fontFamily: 'var(--font-pixel)', fontSize: '9px' }}>
           {onlineError}
@@ -802,6 +866,17 @@ export default function DotsAndBoxesGame({
             disabled={onlineBusy}
           >
             CLAIM WIN (TIMEOUT)
+          </button>
+        )}
+        {isOnline && phase === 'PLAYING' && presence.canClaimDisconnect && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+            onClick={handleClaimDisconnect}
+            disabled={onlineBusy}
+          >
+            CLAIM WIN (DISCONNECTED)
           </button>
         )}
         {isOnline && phase === 'PLAYING' && (

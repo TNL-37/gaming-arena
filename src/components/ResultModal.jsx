@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { playSound } from '../soundEngine';
 
 const CONFETTI_COLORS = ['#facc15', '#f43f5e', '#22d3ee', '#22c55e', '#a855f7', '#ec4899'];
 
@@ -16,11 +18,17 @@ export default function ResultModal({
   onSecondary,
   showBackToArena = true,
   onBackToArena,
+  soundType,
 }) {
   const navigate = useNavigate();
   const isWin = type === 'win' || type === 'multi';
   const isDraw = type === 'draw';
   const borderColor = type === 'lose' ? '#f43f5e' : isDraw ? '#94a3b8' : accentColor;
+
+  useEffect(() => {
+    const cue = soundType ?? (type === 'lose' ? 'lose' : type === 'draw' ? 'draw' : 'win');
+    if (cue && cue !== 'none') playSound(cue);
+  }, [type, soundType]);
 
   const handleBackToArena = () => {
     if (onBackToArena) {

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
+import { playSound } from '../../soundEngine';
 import {
   GRID_SIZE,
   CELL_SIZE,
@@ -112,6 +113,9 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
         setStatus('OVER');
         const finalScore = result.score ?? gameRef.current.score; onMatchEnd?.(finalScore >= 100, finalScore);
         return;
+      }
+      if (result.ateFood) {
+        playSound('capture');
       }
       if (result.ateFood && result.score > highScoreRef.current) {
         highScoreRef.current = result.score;
