@@ -1,18 +1,5 @@
-import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
+import { handleOptions, jsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': 'https://gaming-arena-pro.vercel.app',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
-}
 
 function countBoxSides(
   hLines: (number | null)[][],
@@ -38,7 +25,7 @@ Deno.serve(async (req) => {
 
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
-      return jsonResponse({ ok: false, error: 'missing_auth' }, 401);
+      return jsonResponse(req, { ok: false, error: 'missing_auth' }, 401);
     }
 
     const userClient = createClient(supabaseUrl, anonKey, {
@@ -50,7 +37,7 @@ Deno.serve(async (req) => {
     } = await userClient.auth.getUser();
 
     if (authErr || !user) {
-      return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+      return jsonResponse(req, { ok: false, error: 'unauthorized' }, 401);
     }
 
     const admin = createClient(supabaseUrl, serviceKey);
@@ -65,8 +52,8 @@ Deno.serve(async (req) => {
         p_is_public: isPublic,
         p_grid_size: gridSize,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'cancel') {
@@ -74,8 +61,8 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'join') {
@@ -83,8 +70,8 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'move') {
@@ -94,7 +81,7 @@ Deno.serve(async (req) => {
       const c = Number(body?.c);
 
       if (type !== 'h' && type !== 'v') {
-        return jsonResponse({ ok: false, error: 'invalid_move' }, 400);
+        return jsonResponse(req, { ok: false, error: 'invalid_move' }, 400);
       }
 
       const { data: room, error: roomErr } = await admin
@@ -104,10 +91,10 @@ Deno.serve(async (req) => {
         .single();
 
       if (roomErr || !room || room.game_id !== 'dots-and-boxes') {
-        return jsonResponse({ ok: false, error: 'room_not_found' }, 404);
+        return jsonResponse(req, { ok: false, error: 'room_not_found' }, 404);
       }
       if (room.status !== 'playing') {
-        return jsonResponse({ ok: false, error: 'match_not_active' }, 400);
+        return jsonResponse(req, { ok: false, error: 'match_not_active' }, 400);
       }
 
       const players = Array.isArray(room.players) ? room.players : [];
@@ -119,20 +106,20 @@ Deno.serve(async (req) => {
 
       const currentPlayer = players[turnIdx];
       if (!currentPlayer || currentPlayer.id !== user.id) {
-        return jsonResponse({ ok: false, error: 'not_your_turn' }, 400);
+        return jsonResponse(req, { ok: false, error: 'not_your_turn' }, 400);
       }
 
       if (!Number.isInteger(r) || !Number.isInteger(c)) {
-        return jsonResponse({ ok: false, error: 'invalid_coords' }, 400);
+        return jsonResponse(req, { ok: false, error: 'invalid_coords' }, 400);
       }
 
       if (type === 'h') {
         if (r < 0 || r > gridSize || c < 0 || c >= gridSize || board.hLines[r][c] !== null) {
-          return jsonResponse({ ok: false, error: 'illegal_move' }, 400);
+          return jsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
         }
       } else {
         if (r < 0 || r >= gridSize || c < 0 || c > gridSize || board.vLines[r][c] !== null) {
-          return jsonResponse({ ok: false, error: 'illegal_move' }, 400);
+          return jsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
         }
       }
 
@@ -202,16 +189,13 @@ Deno.serve(async (req) => {
         p_result: result,
       });
 
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('dots-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
-    return jsonResponse({ ok: false, error: 'invalid_action' }, 400);
+    return jsonResponse(req, { ok: false, error: 'invalid_action' }, 400);
   } catch (err) {
     logEvent('error', 'dots-server', 'unhandled_exception', { message: err instanceof Error ? err.message : String(err) });
-    return jsonResponse(
-      { ok: false, error: 'server_error' },
-      500
-    );
+    return jsonResponse(req, { ok: false, error: 'server_error' }, 500);
   }
 });

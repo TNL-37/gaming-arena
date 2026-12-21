@@ -1,19 +1,6 @@
-import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
+import { handleOptions, jsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { Chess } from 'npm:chess.js@1.4.0';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': 'https://gaming-arena-pro.vercel.app',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
-}
 
 function getChessStatus(chess: Chess) {
   if (chess.isCheckmate()) {
@@ -49,7 +36,7 @@ Deno.serve(async (req) => {
 
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
-      return jsonResponse({ ok: false, error: 'missing_auth' }, 401);
+      return jsonResponse(req, { ok: false, error: 'missing_auth' }, 401);
     }
 
     const userClient = createClient(supabaseUrl, anonKey, {
@@ -61,7 +48,7 @@ Deno.serve(async (req) => {
     } = await userClient.auth.getUser();
 
     if (authErr || !user) {
-      return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+      return jsonResponse(req, { ok: false, error: 'unauthorized' }, 401);
     }
 
     const admin = createClient(supabaseUrl, serviceKey);
@@ -74,8 +61,8 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
         p_is_public: isPublic,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'cancel') {
@@ -83,8 +70,8 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'join') {
@@ -92,8 +79,8 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'move') {
@@ -109,27 +96,27 @@ Deno.serve(async (req) => {
         .single();
 
       if (roomErr || !room || room.game_id !== 'chess') {
-        return jsonResponse({ ok: false, error: 'room_not_found' }, 404);
+        return jsonResponse(req, { ok: false, error: 'room_not_found' }, 404);
       }
       if (room.status !== 'playing') {
-        return jsonResponse({ ok: false, error: 'match_not_active' }, 400);
+        return jsonResponse(req, { ok: false, error: 'match_not_active' }, 400);
       }
 
       const players = Array.isArray(room.players) ? room.players : [];
       const caller = players.find((p: any) => p.id === user.id);
       if (!caller) {
-        return jsonResponse({ ok: false, error: 'not_a_player' }, 403);
+        return jsonResponse(req, { ok: false, error: 'not_a_player' }, 403);
       }
 
       const state = room.state || {};
       const chess = new Chess(state.fen);
       if (chess.turn() !== caller.color) {
-        return jsonResponse({ ok: false, error: 'not_your_turn' }, 400);
+        return jsonResponse(req, { ok: false, error: 'not_your_turn' }, 400);
       }
 
       const move = chess.move({ from, to, promotion });
       if (!move) {
-        return jsonResponse({ ok: false, error: 'illegal_move' }, 400);
+        return jsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
       }
 
       const expectedPly = Number(state.ply) || 0;
@@ -166,8 +153,8 @@ Deno.serve(async (req) => {
         p_result: status.isOver ? status : null,
       });
 
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
     if (action === 'resign' || action === 'claim_timeout') {
@@ -176,16 +163,13 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
         p_action: action,
       });
-      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
-      return jsonResponse(data);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      return jsonResponse(req, data);
     }
 
-    return jsonResponse({ ok: false, error: 'invalid_action' }, 400);
+    return jsonResponse(req, { ok: false, error: 'invalid_action' }, 400);
   } catch (err) {
     logEvent('error', 'chess-server', 'unhandled_exception', { message: err instanceof Error ? err.message : String(err) });
-    return jsonResponse(
-      { ok: false, error: 'server_error' },
-      500
-    );
+    return jsonResponse(req, { ok: false, error: 'server_error' }, 500);
   }
 });

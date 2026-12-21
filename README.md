@@ -1,6 +1,8 @@
 # Gaming Arena
 
-A full-stack multiplayer web arcade built with **React**, **Vite**, and **Supabase** (Auth, PostgreSQL with RLS, Realtime, `pg_cron`, and Edge Functions). Play 8 classic games across solo, vs-Bot, local 2P, and real-time online PvP modes with a server-verified coin economy, leaderboards, and an admin console.
+[![CI](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml)
+
+A full-stack multiplayer web arcade built with **React**, **Vite**, and **Supabase** (Auth, PostgreSQL with RLS, Realtime, `pg_cron`, and Edge Functions). Play 8 classic games across solo, vs-Bot, local 2P, and real-time online PvP modes with a **server-enforced coin economy** (solo and bot results are client-reported and rate-limited), leaderboards, and an admin console.
 
 ## Games (8)
 
@@ -17,7 +19,7 @@ A full-stack multiplayer web arcade built with **React**, **Vite**, and **Supaba
 
 ## Key Features
 
-- **Google Auth & Player Profiles:** Free one-time username setup (3-16 chars, validated against blocked/reserved names and uniqueness). Existing players can rename their account by clicking their username in the top bar for **500 coins** (server-verified atomic transaction).
+- **Google Auth & Player Profiles:** Free one-time username setup (3–16 chars, validated against blocked/reserved names and uniqueness). Existing players can rename their account by clicking their username in the top bar for **500 coins** (atomic server-side transaction).
 - **Real-Time Online Multiplayer:** Create/join **public or private** rooms for Chess, Dots & Boxes, and Ludo with Supabase Realtime sync, auto-rejoin on page reload, **Resign**, and **Claim Win (Timeout)** after 180 seconds. Core Ludo move validation is shared between the React client and Deno Edge Function via `supabase/functions/_shared/ludoRules.js`.
 - **Competitive Leaderboard & Anti-Farming:** Ranked trophies are awarded strictly for server-validated online PvP matches. Solo and vs-Bot matches award coins and win streaks (0 trophies) and enforce per-game minimum durations, a 6 wins/minute rate limit, and a 30 wins/day cap (`daily_limit_reached`).
 - **Local / Bot Match Persistence:** Active vs-Bot and Local 2P matches save to `localStorage` (`src/localMatchStorage.js`) so refreshing preserves progress without re-charging entry fees.
@@ -27,12 +29,18 @@ A full-stack multiplayer web arcade built with **React**, **Vite**, and **Supaba
   - **Max Balance Limit:** Win payouts and bonuses can stack up to **50,000 coins**.
   - Win streaks apply payout multipliers and reset on a loss; daily login streaks reset after missing a calendar day in the configured timezone.
 - **Server-Side Security & Hardening:**
-  - Economy writes, room joins/payouts, bans, and username rules run through `SECURITY DEFINER` PostgreSQL RPCs and hardened Edge Functions (`_shared/http.ts` with locked CORS, structured JSON logging, and safe error code mapping).
+  - Economy writes, room joins/payouts, bans, and username rules run through `SECURITY DEFINER` PostgreSQL RPCs and hardened Edge Functions (`_shared/http.ts` with configurable CORS via `ALLOWED_ORIGINS`, structured JSON logging, and safe error code mapping).
   - Row-Level Security (RLS) restricts private rooms to participants only and locks down `game_tickets`.
   - A `BEFORE INSERT` trigger on `game_rooms` caps hosts at **3 open/active rooms** and **5 room creations/minute**.
   - A `pg_cron` job (`_cleanup_abandoned_rooms`) runs every 15 minutes to cancel stale waiting rooms (> 30 min) and refund stuck playing rooms (> 2 hr inactive).
 - **Admin Dashboard (`/admin`):** Server-side paginated user search (`admin_get_dashboard`), balance/streak management, account bans, blocked username rules, daily login bonus & timezone settings, and cancel/refund controls for open rooms.
 - **Fault Tolerance:** Top-level React `ErrorBoundary` catches runtime errors and presents a recovery screen back to the arena.
+
+## Demo
+
+- **Screenshots:** `docs/hub.png`, `docs/gameplay.png`
+- **Online match demo video:** _TODO — add link or GIF after recording a 2-tab match._
+- **Usage stats:** _TODO — add player / match counts once metrics are added._
 
 ## Project Structure
 
