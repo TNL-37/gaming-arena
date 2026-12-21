@@ -83,6 +83,7 @@ describe('chessEngine', () => {
   });
 
   it('chooses pawn promotion when available', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
     const move = chooseBestChessMove('7k/4P3/8/8/8/8/8/4K3 w - - 0 1', 'medium');
     expect(move).not.toBeNull();
     expect(move.promotion).toBe('q');

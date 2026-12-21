@@ -1,0 +1,245 @@
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { GAMES } from '../data/games';
+
+export default function HomeHub({
+  coins,
+  lockState,
+  bannedInfo,
+  activeRooms,
+  onRefreshActiveRooms,
+  onSignIn,
+  onSignOut,
+  onRetryProfile,
+  onOpenCoinsGuide,
+  onOpenLeaderboard,
+}) {
+  const [filter, setFilter] = useState('all');
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    onRefreshActiveRooms?.();
+  }, [onRefreshActiveRooms]);
+
+  const visibleGames =
+    filter === 'all' ? GAMES : GAMES.filter((g) => g.mode === filter);
+
+  const activeRoomGames =
+    lockState === 'ready' ? GAMES.filter((g) => Boolean(activeRooms?.[g.id])) : [];
+
+  const handlePlay = (game) => {
+    if (lockState === 'signed_out') {
+      onSignIn();
+      return;
+    }
+    if (lockState === 'profile_error') {
+      onRetryProfile();
+      return;
+    }
+    if (lockState !== 'ready') return;
+    if (!activeRooms?.[game.id] && coins < game.cost) return;
+
+    navigate(`/${game.id}`);
+  };
+
+  return (
+    <main className="arena-container">
+      <header className="hero-banner">
+        <div className="hero-kicker">{'\u2605'} ARCADE {'\u2605'}</div>
+        <h1 className="hero-title">GAMING ARENA</h1>
+        <div className="hero-subtitle">
+          8 CLASSIC GAMES {'\u2022'} WIN REFUNDS, STREAKS &amp; TROPHIES
+        </div>
+        {lockState === 'signed_out' && (
+          <div style={{ marginTop: '16px' }}>
+            <button
+              type="button"
+              className="pixel-tab"
+              onClick={onSignIn}
+              style={{ borderColor: '#facc15', color: '#facc15' }}
+            >
+              {'\u{1F512}'} SIGN IN WITH GOOGLE TO PLAY
+            </button>
+          </div>
+        )}
+        {lockState === 'banned' && (
+          <div
+            style={{
+              marginTop: '16px',
+              background: '#7f1d1d',
+              border: '3px solid #f43f5e',
+              padding: '12px 16px',
+              maxWidth: '520px',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+            }}
+          >
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#fecdd3', marginBottom: '6px' }}>
+              ACCOUNT SUSPENDED
+            </div>
+            {bannedInfo?.reason && (
+              <div style={{ color: '#ffe4e6', fontSize: '18px', marginBottom: '8px' }}>
+                Reason: {bannedInfo.reason}
+              </div>
+            )}
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              onClick={onSignOut}
+              style={{ borderColor: '#fecdd3', color: '#fecdd3' }}
+            >
+              SIGN OUT
+            </button>
+          </div>
+        )}
+      </header>
+
+      {activeRoomGames.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+            width: '100%',
+            maxWidth: '640px',
+            margin: '0 auto 18px',
+          }}
+        >
+          {activeRoomGames.map((g) => {
+            const room = activeRooms[g.id];
+            const isLive = room.status === 'playing';
+            return (
+              <div
+                key={room.code}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  background: '#0b1021',
+                  border: '3px solid #22d3ee',
+                  padding: '12px 16px',
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: 'var(--font-pixel)',
+                    fontSize: '9px',
+                    lineHeight: 1.5,
+                    color: '#22d3ee',
+                  }}
+                >
+                  {g.icon} {isLive ? `LIVE ${g.title} MATCH` : `WAITING ${g.title} ROOM`} ({room.code})
+                </div>
+                <button
+                  type="button"
+                  className="pixel-tab pixel-tab-sm"
+                  style={{ borderColor: '#facc15', color: '#facc15' }}
+                  onClick={() => navigate(`/${g.id}`)}
+                >
+                  {isLive ? 'REJOIN MATCH' : 'OPEN ROOM'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="filter-bar">
+        <button
+          type="button"
+          className={`pixel-tab ${filter === 'all' ? 'active' : ''}`}
+          onClick={() => setFilter('all')}
+        >
+          ALL GAMES (8)
+        </button>
+        <button
+          type="button"
+          className={`pixel-tab ${filter === 'single' ? 'active' : ''}`}
+          onClick={() => setFilter('single')}
+        >
+          SINGLE PLAYER (5)
+        </button>
+        <button
+          type="button"
+          className={`pixel-tab ${filter === 'multi' ? 'active' : ''}`}
+          onClick={() => setFilter('multi')}
+        >
+          MULTIPLAYER (3)
+        </button>
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={onOpenLeaderboard}
+          style={{ borderColor: '#22c55e', color: '#22c55e' }}
+        >
+          {'\u{1F3C6}'} LEADERBOARD
+        </button>
+        <button
+          type="button"
+          className="pixel-tab"
+          onClick={onOpenCoinsGuide}
+          style={{ borderColor: '#facc15', color: '#facc15' }}
+        >
+          {'\u{1FA99}'} HOW COINS WORK
+        </button>
+      </div>
+
+      <section className="games-grid">
+        {visibleGames.map((game) => {
+          const activeRoom = lockState === 'ready' ? activeRooms?.[game.id] : null;
+          const canAfford = coins >= game.cost;
+          let btnLabel = activeRoom
+            ? activeRoom.status === 'playing'
+              ? 'REJOIN MATCH'
+              : 'OPEN ROOM'
+            : canAfford
+              ? `PLAY \u2022 \u{1FA99} ${game.cost}`
+              : `NEED ${game.cost} COINS`;
+          let btnDisabled = !activeRoom && !canAfford;
+
+          if (lockState === 'signed_out') {
+            btnLabel = '\u{1F512} SIGN IN TO PLAY';
+            btnDisabled = false;
+          } else if (lockState === 'loading') {
+            btnLabel = 'CHECKING ACCOUNT...';
+            btnDisabled = true;
+          } else if (lockState === 'profile_error') {
+            btnLabel = 'RETRY ACCOUNT LOAD';
+            btnDisabled = false;
+          } else if (lockState === 'banned') {
+            btnLabel = 'ACCOUNT SUSPENDED';
+            btnDisabled = true;
+          } else if (lockState === 'needs_username') {
+            btnLabel = 'PICK USERNAME FIRST';
+            btnDisabled = true;
+          }
+
+          return (
+            <div
+              key={game.id}
+              className="game-card"
+              style={{ '--card-color': game.color }}
+            >
+              <div className="game-icon">{game.icon}</div>
+              <h2 className="game-title">{game.title}</h2>
+              <div className="game-meta">
+                {game.players} {'\u2022'} {'\u{1FA99}'} {game.cost}
+              </div>
+              <p className="game-desc">{game.desc}</p>
+              <button
+                type="button"
+                className="pixel-btn"
+                disabled={btnDisabled}
+                onClick={() => handlePlay(game)}
+              >
+                {btnLabel}
+              </button>
+            </div>
+          );
+        })}
+      </section>
+    </main>
+  );
+}
