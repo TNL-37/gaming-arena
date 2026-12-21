@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { Chess } from 'chess.js';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
@@ -37,23 +38,27 @@ export default function ChessGame({
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+  const savedLocalRef = useRef(hasInitialOnline ? null : loadLocalMatch('chess', propUserId));
+  const hasSavedLocal = !hasInitialOnline && savedLocalRef.current?.phase === 'PLAYING';
 
   const [phase, setPhase] = useState(() =>
     hasInitialOnline
       ? initialRoom.status === 'playing'
         ? 'PLAYING'
         : 'ONLINE_LOBBY'
-      : 'SETUP'
+      : hasSavedLocal
+        ? 'PLAYING'
+        : 'SETUP'
   ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
-  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'bot')); // 'bot' | 'pvp' | 'online'
-  const [difficulty, setDifficulty] = useState('medium');
-  const [playerColor, setPlayerColor] = useState('w');
+  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : (hasSavedLocal ? (savedLocalRef.current.mode || 'bot') : 'bot'))); // 'bot' | 'pvp' | 'online'
+  const [difficulty, setDifficulty] = useState(() => (hasSavedLocal ? (savedLocalRef.current.difficulty || 'medium') : 'medium'));
+  const [playerColor, setPlayerColor] = useState(() => (hasSavedLocal ? (savedLocalRef.current.playerColor || 'w') : 'w'));
 
   // Local / bot state
-  const [fen, setFen] = useState(() => new Chess().fen());
+  const [fen, setFen] = useState(() => (hasSavedLocal && savedLocalRef.current.fen ? savedLocalRef.current.fen : new Chess().fen()));
   const [selectedSq, setSelectedSq] = useState(null);
-  const [lastMove, setLastMove] = useState(null);
-  const [history, setHistory] = useState([]);
+  const [lastMove, setLastMove] = useState(() => (hasSavedLocal ? (savedLocalRef.current.lastMove || null) : null));
+  const [history, setHistory] = useState(() => (hasSavedLocal && Array.isArray(savedLocalRef.current.history) ? savedLocalRef.current.history : []));
   const [botThinking, setBotThinking] = useState(false);
   const [result, setResult] = useState(null);
 
@@ -77,6 +82,15 @@ export default function ChessGame({
   useEffect(() => {
     onSyncWalletRef.current = onSyncWallet;
   }, [onSyncWallet]);
+
+  useEffect(() => {
+    if (mode === 'online') return;
+    if (phase === 'PLAYING') {
+      saveLocalMatch('chess', currentUserId, { phase, mode, difficulty, playerColor, fen, lastMove, history });
+    } else if (phase === 'OVER' || phase === 'SETUP') {
+      clearLocalMatch('chess', currentUserId);
+    }
+  }, [mode, phase, difficulty, playerColor, fen, lastMove, history, currentUserId]);
 
   useEffect(() => {
     if (propUserId || !isSupabaseConfigured || !supabase) return;

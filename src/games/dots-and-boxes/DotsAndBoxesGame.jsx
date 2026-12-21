@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
@@ -22,26 +23,30 @@ export default function DotsAndBoxesGame({
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+  const savedLocalRef = useRef(hasInitialOnline ? null : loadLocalMatch('dots-and-boxes', propUserId));
+  const hasSavedLocal = !hasInitialOnline && savedLocalRef.current?.phase === 'PLAYING';
 
   const [phase, setPhase] = useState(() =>
     hasInitialOnline
       ? initialRoom.status === 'playing'
         ? 'PLAYING'
         : 'ONLINE_LOBBY'
-      : 'SETUP'
+      : hasSavedLocal
+        ? 'PLAYING'
+        : 'SETUP'
   ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
   const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'local')); // 'local' | 'online'
-  const [playerCount, setPlayerCount] = useState(2);
-  const [sizeIdx, setSizeIdx] = useState(0);
+  const [playerCount, setPlayerCount] = useState(() => (hasSavedLocal ? (savedLocalRef.current.playerCount || 2) : 2));
+  const [sizeIdx, setSizeIdx] = useState(() => (hasSavedLocal && Number.isInteger(savedLocalRef.current.sizeIdx) ? savedLocalRef.current.sizeIdx : 0));
   const [configs, setConfigs] = useState(DEFAULT_PLAYERS);
 
   const selectedSize = BOARD_SIZES[sizeIdx];
   const gridSize = selectedSize.size;
 
   // Local state
-  const [players, setPlayers] = useState([]);
-  const [board, setBoard] = useState(() => createBoardState(BOARD_SIZES[0].size));
-  const [turnIdx, setTurnIdx] = useState(0);
+  const [players, setPlayers] = useState(() => (hasSavedLocal && Array.isArray(savedLocalRef.current.players) ? savedLocalRef.current.players : []));
+  const [board, setBoard] = useState(() => (hasSavedLocal && savedLocalRef.current.board ? savedLocalRef.current.board : createBoardState(BOARD_SIZES[0].size)));
+  const [turnIdx, setTurnIdx] = useState(() => (hasSavedLocal && Number.isInteger(savedLocalRef.current.turnIdx) ? savedLocalRef.current.turnIdx : 0));
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
@@ -63,6 +68,15 @@ export default function DotsAndBoxesGame({
   useEffect(() => {
     onSyncWalletRef.current = onSyncWallet;
   }, [onSyncWallet]);
+
+  useEffect(() => {
+    if (mode === 'online') return;
+    if (phase === 'PLAYING') {
+      saveLocalMatch('dots-and-boxes', currentUserId, { phase, playerCount, sizeIdx, players, board, turnIdx });
+    } else if (phase === 'OVER' || phase === 'SETUP') {
+      clearLocalMatch('dots-and-boxes', currentUserId);
+    }
+  }, [mode, phase, playerCount, sizeIdx, players, board, turnIdx, currentUserId]);
 
   useEffect(() => {
     if (propUserId || !isSupabaseConfigured || !supabase) return;
