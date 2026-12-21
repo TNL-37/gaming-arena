@@ -1,21 +1,25 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { useSocial, getFriendPresence } from '../useFriendsAndPresence';
+
+const WAITING_TIMEOUT_MS = 5 * 60_000;
 
 async function fetchPublicRooms(gameId) {
   if (!supabase) return { data: [], error: null };
   const cols =
-    gameId === 'chess'
+    gameId === 'chess' || gameId === 'ludo'
       ? 'code, host_id, entry_cost, players, status, updated_at, is_public, state'
       : 'code, host_id, entry_cost, players, status, updated_at, is_public';
-  return supabase
+  let query = supabase
     .from('game_rooms')
     .select(cols)
     .eq('game_id', gameId)
     .eq('status', 'waiting')
-    .eq('is_public', true)
-    .order('updated_at', { ascending: false })
-    .limit(15);
+    .eq('is_public', true);
+  if (gameId === 'dots-and-boxes' || gameId === 'ludo') {
+    query = query.gte('updated_at', new Date(Date.now() - (WAITING_TIMEOUT_MS + 15_000)).toISOString());
+  }
+  return query.order('updated_at', { ascending: false }).limit(15);
 }
 
 export default function OnlineLobby({
@@ -43,8 +47,12 @@ export default function OnlineLobby({
   const [inviteState, setInviteState] = useState({ code: null, ids: [] });
   const [inviteBusyId, setInviteBusyId] = useState(null);
   const [inviteNotice, setInviteNotice] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiredCheckKeyRef = useRef(null);
   const social = useSocial();
+  const isHostStartGame = gameId === 'dots-and-boxes' || gameId === 'ludo';
   const waitingCode = activeRoom?.status === 'waiting' ? activeRoom.code : null;
+  const waitingUpdatedAt = activeRoom?.status === 'waiting' ? activeRoom.updated_at : null;
   const getRoomInvitedIds = social?.getRoomInvitedIds;
 
   useEffect(() => {
@@ -133,6 +141,40 @@ export default function OnlineLobby({
     };
   }, [gameId]);
 
+  const waitingExpiresMs =
+    isHostStartGame && waitingUpdatedAt ? Date.parse(waitingUpdatedAt) + WAITING_TIMEOUT_MS : NaN;
+  const waitingRemSec = Number.isFinite(waitingExpiresMs)
+    ? Math.max(0, Math.floor((waitingExpiresMs - nowMs) / 1000))
+    : null;
+
+  useEffect(() => {
+    if (!isHostStartGame || !waitingCode || !waitingUpdatedAt) return undefined;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [isHostStartGame, waitingCode, waitingUpdatedAt]);
+
+  useEffect(() => {
+    if (!isHostStartGame || !waitingCode || !waitingUpdatedAt || waitingRemSec !== 0) return undefined;
+    const checkKey = `${waitingCode}:${waitingUpdatedAt}`;
+    if (expiredCheckKeyRef.current === checkKey) return undefined;
+    expiredCheckKeyRef.current = checkKey;
+
+    let cancelled = false;
+    onCallServer({ action: 'check_expiry', code: waitingCode }).then((res) => {
+      if (cancelled) return;
+      if (res?.ok && res.expired) {
+        setError('Room closed after 5 minutes of inactivity.');
+        onRoomChange(null);
+        fetchOpenRooms();
+      } else if (res?.ok && res.room) {
+        onRoomChange(res.room);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHostStartGame, waitingCode, waitingUpdatedAt, waitingRemSec, onCallServer, onRoomChange, fetchOpenRooms]);
+
   const handleCreate = async () => {
     if (busy) return;
     setBusy(true);
@@ -155,6 +197,7 @@ export default function OnlineLobby({
       );
       return;
     }
+    setNowMs(Date.now());
     onRoomChange(res.room);
   };
 
@@ -173,6 +216,7 @@ export default function OnlineLobby({
       const msgMap = {
         account_banned: 'Your account has been suspended.',
         room_not_found: 'Room not found. Check the code and try again.',
+        room_expired: 'That room closed after 5 minutes of inactivity.',
         room_unavailable: 'That room is no longer waiting for a player.',
         room_full: 'That room is already full.',
         cannot_join_own_room: 'You cannot join your own room.',
@@ -182,7 +226,59 @@ export default function OnlineLobby({
       setError(msgMap[res?.error] || 'Could not join room.');
       return;
     }
+    setNowMs(Date.now());
     onRoomChange(res.room);
+  };
+
+  const handleStart = async () => {
+    if (busy || !activeRoom) return;
+    setBusy(true);
+    setError('');
+    const res = await onCallServer({ action: 'start', code: activeRoom.code });
+    setBusy(false);
+    if (!res?.ok) {
+      if (res?.error === 'account_banned') onSyncWallet?.();
+      if (res?.error === 'room_expired') {
+        onRoomChange(null);
+        fetchOpenRooms();
+      }
+      const msgMap = {
+        account_banned: 'Your account has been suspended.',
+        not_host: 'Only the room host can start the match.',
+        need_more_players: 'Need at least 2 players to start.',
+        room_expired: 'Room closed after 5 minutes of inactivity.',
+        room_not_waiting: 'This room is no longer waiting to start.',
+        player_unavailable: 'A seated player is currently unavailable.',
+        insufficient_coins: `You need ${entryCost} coins to start.`,
+        player_insufficient_coins: res?.username
+          ? `@${res.username} no longer has ${entryCost} coins.`
+          : `Another player no longer has ${entryCost} coins.`,
+      };
+      setError(msgMap[res?.error] || 'Could not start match. Please try again.');
+      return;
+    }
+    onSyncWallet?.();
+    onRoomChange(res.room);
+  };
+
+  const handleLeave = async () => {
+    if (busy || !activeRoom) return;
+    setBusy(true);
+    setError('');
+    const res = await onCallServer({ action: 'leave', code: activeRoom.code });
+    setBusy(false);
+    if (!res?.ok) {
+      if (res?.error === 'account_banned') onSyncWallet?.();
+      if (res?.error === 'room_not_found' || res?.error === 'room_not_waiting') {
+        onRoomChange(null);
+        fetchOpenRooms();
+        return;
+      }
+      setError('Could not leave room. Please try again.');
+      return;
+    }
+    onRoomChange(null);
+    fetchOpenRooms();
   };
 
   const handleCancel = async () => {
@@ -201,6 +297,23 @@ export default function OnlineLobby({
 
   if (activeRoom && activeRoom.status === 'waiting') {
     const waitingMeta = renderWaitingMeta ? renderWaitingMeta(activeRoom) : null;
+    const seatedPlayers = Array.isArray(activeRoom.players) ? activeRoom.players : [];
+    const isHost = activeRoom.host_id === currentUserId;
+    const maxSlots =
+      gameId === 'ludo' ? Number(activeRoom.state?.maxPlayers) || 2 : 2;
+    const canStart = seatedPlayers.length >= 2;
+    const timerText =
+      waitingRemSec !== null
+        ? `${Math.floor(waitingRemSec / 60)}:${String(waitingRemSec % 60).padStart(2, '0')}`
+        : null;
+    const headingText = isHostStartGame
+      ? isHost
+        ? canStart
+          ? 'READY TO START!'
+          : 'WAITING FOR PLAYERS...'
+        : 'WAITING FOR HOST TO START...'
+      : 'WAITING FOR OPPONENT...';
+
     return (
       <div
         style={{
@@ -220,11 +333,22 @@ export default function OnlineLobby({
           style={{
             fontFamily: 'var(--font-pixel)',
             fontSize: 'clamp(11px, 2.8vw, 13px)',
-            color: accentColor,
+            color: isHostStartGame && isHost && canStart ? '#86efac' : accentColor,
           }}
         >
-          WAITING FOR OPPONENT...
+          {headingText}
         </div>
+        {isHostStartGame && timerText && (
+          <div
+            style={{
+              fontFamily: 'var(--font-pixel)',
+              fontSize: '8px',
+              color: waitingRemSec <= 60 ? '#fca5a5' : '#94a3b8',
+            }}
+          >
+            AUTO-CLOSE IN {timerText} OF INACTIVITY
+          </div>
+        )}
         {waitingMeta && (
           <div
             style={{
@@ -251,8 +375,64 @@ export default function OnlineLobby({
             ? `UNRANKED PRIVATE ROOM \u2022 0 TROPHIES${gameId === 'chess' ? ' \u2022 0 ELO' : ''} \u2022 NO STREAK`
             : `RANKED PUBLIC ROOM \u2022 TROPHIES${gameId === 'chess' ? ' & ELO' : ''} APPLY`}
         </div>
+        {isHostStartGame && (
+          <div
+            style={{
+              width: '100%',
+              background: '#131b36',
+              border: '2px solid #263566',
+              padding: '10px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#22d3ee' }}>
+              PLAYERS ({seatedPlayers.length}/{maxSlots})
+            </div>
+            {seatedPlayers.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontFamily: 'var(--font-pixel)',
+                  fontSize: '9px',
+                  color: '#f8fafc',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <span
+                    style={{
+                      width: '10px',
+                      height: '10px',
+                      background: p.color || accentColor,
+                      display: 'inline-block',
+                    }}
+                  />
+                  @{p.username}
+                </span>
+                <span style={{ fontSize: '7px', color: p.id === activeRoom.host_id ? '#facc15' : '#86efac' }}>
+                  {p.id === activeRoom.host_id ? 'HOST' : 'READY'}
+                </span>
+              </div>
+            ))}
+            {seatedPlayers.length < maxSlots && (
+              <div style={{ color: '#94a3b8', fontSize: '14px' }}>
+                {canStart
+                  ? 'Start now or wait for more players to join.'
+                  : 'Waiting for at least 1 more player to join...'}
+              </div>
+            )}
+          </div>
+        )}
         <p style={{ color: '#cbd5e1', fontSize: '19px', lineHeight: 1.35 }}>
-          Share this room code with a friend (coins are charged only when they join):
+          {isHostStartGame
+            ? 'Share this code or invite friends (coins are charged only when the host starts):'
+            : 'Share this room code with a friend (coins are charged only when they join):'}
         </p>
         <div
           style={{
@@ -269,6 +449,21 @@ export default function OnlineLobby({
         >
           {activeRoom.code}
         </div>
+        {isHostStartGame && isHost && (
+          <button
+            type="button"
+            className="pixel-btn"
+            disabled={busy || !canStart}
+            style={{ '--card-color': canStart ? '#22c55e' : '#475569' }}
+            onClick={handleStart}
+          >
+            {busy
+              ? 'STARTING...'
+              : canStart
+                ? `START MATCH (${seatedPlayers.length}P)`
+                : 'WAIT FOR PLAYER...'}
+          </button>
+        )}
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
           <button
             type="button"
@@ -277,15 +472,27 @@ export default function OnlineLobby({
           >
             COPY CODE
           </button>
-          <button
-            type="button"
-            className="pixel-tab"
-            disabled={busy}
-            style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
-            onClick={handleCancel}
-          >
-            {busy ? 'CANCELLING...' : 'CANCEL ROOM'}
-          </button>
+          {isHostStartGame && !isHost ? (
+            <button
+              type="button"
+              className="pixel-tab"
+              disabled={busy}
+              style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+              onClick={handleLeave}
+            >
+              {busy ? 'LEAVING...' : 'LEAVE ROOM'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="pixel-tab"
+              disabled={busy}
+              style={{ borderColor: '#f43f5e', color: '#fecdd3' }}
+              onClick={handleCancel}
+            >
+              {busy ? 'CANCELLING...' : 'CANCEL ROOM'}
+            </button>
+          )}
         </div>
         {social && (
           <div
@@ -547,8 +754,13 @@ export default function OnlineLobby({
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {publicRooms.map((room) => {
-              const hostName = room.players?.[0]?.username || 'player';
+              const roomPlayers = Array.isArray(room.players) ? room.players : [];
+              const hostName = roomPlayers[0]?.username || 'player';
               const isMine = room.host_id === currentUserId;
+              const isSeated = roomPlayers.some((p) => p?.id === currentUserId);
+              const maxSlots =
+                gameId === 'ludo' ? Number(room.state?.maxPlayers) || 2 : 2;
+              const isFull = roomPlayers.length >= maxSlots;
               const extraMeta = formatRoomMeta ? formatRoomMeta(room) : null;
               return (
                 <div
@@ -570,17 +782,21 @@ export default function OnlineLobby({
                     </div>
                     <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '4px', lineHeight: 1.4 }}>
                       CODE: {room.code} {'\u2022'} {'\u{1FA99}'} {room.entry_cost}
+                      {isHostStartGame ? ` \u2022 ${roomPlayers.length}/${maxSlots}P` : ''}
                       {extraMeta ? ` \u2022 ${extraMeta}` : ''}
                     </div>
                   </div>
                   <button
                     type="button"
                     className="pixel-tab pixel-tab-sm"
-                    disabled={busy}
-                    style={{ borderColor: accentColor, color: accentColor }}
+                    disabled={busy || (isFull && !isMine && !isSeated)}
+                    style={{
+                      borderColor: isFull && !isMine && !isSeated ? '#64748b' : accentColor,
+                      color: isFull && !isMine && !isSeated ? '#94a3b8' : accentColor,
+                    }}
                     onClick={() => handleJoin(room.code)}
                   >
-                    {isMine ? 'REJOIN' : 'JOIN'}
+                    {isMine || isSeated ? 'REJOIN' : isFull ? 'FULL' : 'JOIN'}
                   </button>
                 </div>
               );

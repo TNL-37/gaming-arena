@@ -70,6 +70,42 @@ Deno.serve(async (req) => {
       return makeJsonResponse(req, data);
     }
 
+    if (action === 'start') {
+      const { data, error } = await admin.rpc('online_start_ludo_room', {
+        p_code: String(body?.code || ''),
+        p_user_id: user.id,
+      });
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('ludo-server', action, error) }, 400);
+      if (data?.ok && data.room?.status === 'playing' && Array.isArray(data.room.players)) {
+        const nowIso = new Date().toISOString();
+        const rows = data.room.players
+          .filter((p: any) => p?.id)
+          .map((p: any) => ({ room_code: data.room.code, user_id: p.id, last_seen_at: nowIso }));
+        if (rows.length > 0) {
+          await admin.from('room_presence').upsert(rows).then(() => null, () => null);
+        }
+      }
+      return makeJsonResponse(req, data);
+    }
+
+    if (action === 'leave') {
+      const { data, error } = await admin.rpc('online_leave_ludo_room', {
+        p_code: String(body?.code || ''),
+        p_user_id: user.id,
+      });
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('ludo-server', action, error) }, 400);
+      return makeJsonResponse(req, data);
+    }
+
+    if (action === 'check_expiry') {
+      const { data, error } = await admin.rpc('online_check_waiting_room', {
+        p_code: String(body?.code || ''),
+        p_user_id: user.id,
+      });
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('ludo-server', action, error) }, 400);
+      return makeJsonResponse(req, data);
+    }
+
     if (action === 'roll') {
       const code = String(body?.code || '').trim().toUpperCase();
       const { data: room, error: roomErr } = await admin
