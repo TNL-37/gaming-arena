@@ -656,6 +656,11 @@ const SFX = {
     playTone(c, { freq: 987.77, type: 'triangle', duration: 0.24, delay: 0.09, gain: 0.08, cutoff: 2200 });
     playTone(c, { freq: 1318.51, type: 'sine', duration: 0.22, delay: 0.11, gain: 0.03 });
   },
+  // Soft pop notification for incoming room chat messages
+  chat: (c) => {
+    playTone(c, { freq: 783.99, type: 'sine', duration: 0.06, gain: 0.045 });
+    playTone(c, { freq: 1046.5, type: 'triangle', duration: 0.09, delay: 0.045, gain: 0.035, cutoff: 2400 });
+  },
 };
 
 export function playSound(name) {

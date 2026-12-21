@@ -3,6 +3,7 @@ import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatc
 import { Chess } from 'chess.js';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import ChessQueuePanel from '../../components/ChessQueuePanel';
+import RoomChat from '../../components/RoomChat';
 import ResultModal from '../../components/ResultModal';
 import { playSound } from '../../soundEngine';
 import { useRoomPresence } from '../../useRoomPresence';
@@ -1209,6 +1210,15 @@ export default function ChessGame({
             setOnlineRoom(null);
             setPhase('SETUP');
           }}
+        />
+      )}
+      {isOnline && onlineRoomCode && (
+        <RoomChat
+          key={onlineRoomCode}
+          roomCode={onlineRoomCode}
+          currentUserId={currentUserId}
+          accentColor="#10b981"
+          onSyncWallet={onSyncWallet}
         />
       )}
     </div>

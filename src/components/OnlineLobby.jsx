@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../supabaseClient';
 import { useSocial, getFriendPresence } from '../useFriendsAndPresence';
+import RoomChat from './RoomChat';
 
 const WAITING_TIMEOUT_MS = 5 * 60_000;
 
@@ -621,6 +622,13 @@ export default function OnlineLobby({
         {error && (
           <div style={{ color: '#fecdd3', fontSize: '17px' }}>{error}</div>
         )}
+        <RoomChat
+          key={activeRoom.code}
+          roomCode={activeRoom.code}
+          currentUserId={currentUserId}
+          accentColor={accentColor}
+          onSyncWallet={onSyncWallet}
+        />
       </div>
     );
   }

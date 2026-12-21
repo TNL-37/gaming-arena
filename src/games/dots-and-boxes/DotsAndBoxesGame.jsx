@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
+import RoomChat from '../../components/RoomChat';
 import { playSound } from '../../soundEngine';
 import ResultModal from '../../components/ResultModal';
 import { useRoomPresence } from '../../useRoomPresence';
@@ -954,6 +955,15 @@ export default function DotsAndBoxesGame({
             setOnlineRoom(null);
             setPhase('SETUP');
           }}
+        />
+      )}
+      {isOnline && onlineRoomCode && (
+        <RoomChat
+          key={onlineRoomCode}
+          roomCode={onlineRoomCode}
+          currentUserId={currentUserId}
+          accentColor="#ec4899"
+          onSyncWallet={onSyncWallet}
         />
       )}
     </div>

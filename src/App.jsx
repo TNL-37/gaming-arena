@@ -18,6 +18,7 @@ import LeaderboardModal from './components/modals/LeaderboardModal';
 import HomeHub from './pages/HomeHub';
 import GameShell from './pages/GameShell';
 import RoomInvitePopup from './components/RoomInvitePopup';
+import BanAppealModal from './components/modals/BanAppealModal';
 import { SocialContext, useFriendsAndPresence } from './useFriendsAndPresence';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
@@ -197,6 +198,7 @@ export default function App() {
   const [showCoinsGuide, setShowCoinsGuide] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [inviteJoinTick, setInviteJoinTick] = useState(0);
+  const [showBanAppeal, setShowBanAppeal] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [roomsByOwner, setRoomsByOwner] = useState({ ownerId: null, rooms: {} });
   const lastRefillSyncRef = useRef(0);
@@ -901,6 +903,46 @@ export default function App() {
           />
         ))}
       </Routes>
+      {lockState === 'banned' && (
+        <div
+          style={{
+            position: 'fixed',
+            left: '50%',
+            bottom: '16px',
+            transform: 'translateX(-50%)',
+            zIndex: 1200,
+            background: '#0b1021',
+            border: '3px solid #facc15',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.65)',
+            padding: '10px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            maxWidth: 'calc(100vw - 24px)',
+          }}
+        >
+          <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#fecdd3' }}>
+            ACCOUNT SUSPENDED
+          </span>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+            onClick={() => setShowBanAppeal(true)}
+          >
+            {'\u{1F4E8}'} REQUEST RECOVERY
+          </button>
+        </div>
+      )}
+      {lockState === 'banned' && showBanAppeal && (
+        <BanAppealModal
+          userId={userId}
+          bannedInfo={bannedInfo}
+          onClose={() => setShowBanAppeal(false)}
+        />
+      )}
       </SocialShell>
     </BrowserRouter>
   );
