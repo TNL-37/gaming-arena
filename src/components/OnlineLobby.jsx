@@ -5,16 +5,14 @@ import { useSocial, getFriendPresence } from '../useFriendsAndPresence';
 const WAITING_TIMEOUT_MS = 5 * 60_000;
 
 function getDefaultRoomMeta(gameId, room, isList = false) {
-  const st = room?.state;
-  if (!st || typeof st !== 'object') return null;
+  const st = room?.state && typeof room.state === 'object' ? room.state : {};
   if (gameId === 'dots-and-boxes') {
     const size = Number(st.gridSize) || 5;
     return `${size}x${size} GRID`;
   }
   if (gameId === 'ludo') {
-    if (isList) return null; // List row already shows current/max players (e.g. 1/4P)
     const maxP = Number(st.maxPlayers) || 2;
-    return `MAX ${maxP}P`;
+    return isList ? `${maxP}P LUDO` : `MAX ${maxP}P`;
   }
   if (gameId === 'chess' && st.timeControl) {
     return String(st.timeControl);
@@ -51,10 +49,12 @@ export default function OnlineLobby({
   renderCreateExtras = null,
   formatRoomMeta = null,
   renderWaitingMeta = null,
+  privateOnly = false,
 }) {
   const [publicRooms, setPublicRooms] = useState([]);
   const [joinCode, setJoinCode] = useState('');
-  const [isPublic, setIsPublic] = useState(true);
+  const [isPublic, setIsPublic] = useState(!privateOnly);
+  const effectivePublic = privateOnly ? false : isPublic;
   const [loadingList, setLoadingList] = useState(Boolean(supabase));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -194,8 +194,8 @@ export default function OnlineLobby({
     setBusy(true);
     setError('');
     const payload = extraCreatePayload
-      ? { action: 'create', isPublic, ...extraCreatePayload }
-      : { action: 'create', isPublic };
+      ? { action: 'create', isPublic: effectivePublic, ...extraCreatePayload }
+      : { action: 'create', isPublic: effectivePublic };
     const res = await onCallServer(payload);
     setBusy(false);
     if (!res?.ok) {
@@ -238,6 +238,9 @@ export default function OnlineLobby({
         host_insufficient_coins: 'The host no longer has enough coins.',
       };
       setError(msgMap[res?.error] || 'Could not join room.');
+      if (['room_not_found', 'room_expired', 'room_unavailable', 'room_full'].includes(res?.error)) {
+        fetchOpenRooms();
+      }
       return;
     }
     setNowMs(Date.now());
@@ -622,6 +625,22 @@ export default function OnlineLobby({
     );
   }
 
+  const joinableRooms = publicRooms.filter((room) => {
+    const roomPlayers = Array.isArray(room.players) ? room.players : [];
+    const isMine = room.host_id === currentUserId;
+    const isSeated = roomPlayers.some((p) => p?.id === currentUserId);
+    const maxSlots = gameId === 'ludo' ? Number(room.state?.maxPlayers) || 2 : 2;
+    return !isMine && !isSeated && roomPlayers.length < maxSlots;
+  });
+
+  const handleRandomJoin = async () => {
+    if (busy || joinableRooms.length === 0) return;
+    const pick = joinableRooms[Math.floor(Math.random() * joinableRooms.length)];
+    if (pick?.code) {
+      await handleJoin(pick.code);
+    }
+  };
+
   return (
     <div
       style={{
@@ -642,7 +661,9 @@ export default function OnlineLobby({
           lineHeight: 1.4,
         }}
       >
-        {'\u{1F310}'} {gameTitle} ONLINE LOBBY
+        {privateOnly
+          ? `\u{1F512} ${gameTitle} PRIVATE LOBBY`
+          : `\u{1F310} ${gameTitle} ONLINE LOBBY`}
       </h2>
 
       <div
@@ -658,15 +679,30 @@ export default function OnlineLobby({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#facc15' }}>
-            HOST ROOM ({'\u{1FA99}'} {entryCost} ON START)
+            {privateOnly ? 'HOST PRIVATE ROOM' : 'HOST ROOM'} ({'\u{1FA99}'} {entryCost} ON START)
           </span>
-          <button
-            type="button"
-            className={`pixel-tab pixel-tab-sm ${isPublic ? 'active' : ''}`}
-            onClick={() => setIsPublic((v) => !v)}
-          >
-            {isPublic ? 'PUBLIC' : 'PRIVATE'}
-          </button>
+          {privateOnly ? (
+            <span
+              style={{
+                fontFamily: 'var(--font-pixel)',
+                fontSize: '8px',
+                color: '#facc15',
+                border: '2px solid #facc15',
+                background: '#131b36',
+                padding: '4px 8px',
+              }}
+            >
+              PRIVATE
+            </span>
+          ) : (
+            <button
+              type="button"
+              className={`pixel-tab pixel-tab-sm ${effectivePublic ? 'active' : ''}`}
+              onClick={() => setIsPublic((v) => !v)}
+            >
+              {effectivePublic ? 'PUBLIC' : 'PRIVATE'}
+            </button>
+          )}
         </div>
         <div
           style={{
@@ -674,11 +710,11 @@ export default function OnlineLobby({
             lineHeight: 1.35,
             padding: '6px 10px',
             background: '#131b36',
-            border: `2px solid ${isPublic ? '#22c55e' : '#facc15'}`,
-            color: isPublic ? '#bbf7d0' : '#fef08a',
+            border: `2px solid ${effectivePublic ? '#22c55e' : '#facc15'}`,
+            color: effectivePublic ? '#bbf7d0' : '#fef08a',
           }}
         >
-          {isPublic
+          {effectivePublic
             ? `RANKED: Trophies, streaks${gameId === 'chess' ? ' & Elo' : ''} apply. Early resignations are unranked.`
             : `UNRANKED: Private room \u2014 0 trophies${gameId === 'chess' ? ', 0 Elo' : ''}, no streak change (1.00x refund to winner).`}
         </div>
@@ -735,6 +771,7 @@ export default function OnlineLobby({
         </button>
       </div>
 
+      {!privateOnly && (
       <div
         style={{
           width: '100%',
@@ -746,17 +783,32 @@ export default function OnlineLobby({
           gap: '10px',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#22d3ee' }}>
             OPEN PUBLIC ROOMS ({publicRooms.length})
           </span>
-          <button
-            type="button"
-            className="pixel-tab pixel-tab-sm"
-            onClick={fetchOpenRooms}
-          >
-            REFRESH
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              disabled={busy || joinableRooms.length === 0}
+              style={{
+                borderColor: joinableRooms.length > 0 ? '#facc15' : '#475569',
+                color: joinableRooms.length > 0 ? '#fef08a' : '#94a3b8',
+              }}
+              onClick={handleRandomJoin}
+            >
+              {'\u{1F3B2}'} RANDOM JOIN
+            </button>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              disabled={busy}
+              onClick={fetchOpenRooms}
+            >
+              REFRESH
+            </button>
+          </div>
         </div>
 
         {loadingList ? (
@@ -794,14 +846,54 @@ export default function OnlineLobby({
                     padding: '10px 12px',
                   }}
                 >
-                  <div>
-                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#f8fafc' }}>
-                      @{hostName}
+                  <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '10px', color: '#f8fafc' }}>
+                        @{hostName}
+                      </span>
+                      <span
+                        style={{
+                          fontFamily: 'var(--font-pixel)',
+                          fontSize: '7px',
+                          color: '#86efac',
+                          border: '1px solid #22c55e',
+                          background: '#052e16',
+                          padding: '2px 5px',
+                        }}
+                      >
+                        RANKED
+                      </span>
+                      {extraMeta && (
+                        <span
+                          style={{
+                            fontFamily: 'var(--font-pixel)',
+                            fontSize: '7px',
+                            color: '#67e8f9',
+                            border: '1px solid #22d3ee',
+                            background: '#083344',
+                            padding: '2px 5px',
+                          }}
+                        >
+                          {extraMeta}
+                        </span>
+                      )}
+                      {isHostStartGame && (
+                        <span
+                          style={{
+                            fontFamily: 'var(--font-pixel)',
+                            fontSize: '7px',
+                            color: isFull ? '#fca5a5' : '#fef08a',
+                            border: `1px solid ${isFull ? '#f43f5e' : '#facc15'}`,
+                            background: isFull ? '#4c0519' : '#422006',
+                            padding: '2px 5px',
+                          }}
+                        >
+                          {roomPlayers.length}/{maxSlots} SEATS
+                        </span>
+                      )}
                     </div>
-                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '4px', lineHeight: 1.4 }}>
+                    <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15', marginTop: '6px', lineHeight: 1.4 }}>
                       CODE: {room.code} {'\u2022'} {'\u{1FA99}'} {room.entry_cost}
-                      {isHostStartGame ? ` \u2022 ${roomPlayers.length}/${maxSlots}P` : ''}
-                      {extraMeta ? ` \u2022 ${extraMeta}` : ''}
                     </div>
                   </div>
                   <button
@@ -822,6 +914,7 @@ export default function OnlineLobby({
           </div>
         )}
       </div>
+      )}
 
       {error && (
         <div

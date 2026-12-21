@@ -95,6 +95,35 @@ Deno.serve(async (req) => {
       return jsonResponse(req, data);
     }
 
+    if (action === 'queue_join' || action === 'queue_heartbeat' || action === 'queue_cancel') {
+      let rpcName = 'online_chess_queue_heartbeat';
+      let rpcArgs: Record<string, unknown> = { p_user_id: user.id };
+      if (action === 'queue_join') {
+        rpcName = 'online_enqueue_chess_match';
+        rpcArgs = {
+          p_user_id: user.id,
+          p_time_control:
+            typeof body?.timeControl === 'string' && body.timeControl.trim()
+              ? body.timeControl.trim()
+              : '10|0',
+        };
+      } else if (action === 'queue_cancel') {
+        rpcName = 'online_cancel_chess_queue';
+      }
+      const { data, error } = await admin.rpc(rpcName, rpcArgs);
+      if (error) return jsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
+      if (data?.ok && data.matched && data.room?.status === 'playing' && Array.isArray(data.room.players)) {
+        const nowIso = new Date().toISOString();
+        const rows = data.room.players
+          .filter((p: any) => p?.id)
+          .map((p: any) => ({ room_code: data.room.code, user_id: p.id, last_seen_at: nowIso }));
+        if (rows.length > 0) {
+          await admin.from('room_presence').upsert(rows).then(() => null, () => null);
+        }
+      }
+      return jsonResponse(req, data);
+    }
+
     if (action === 'move') {
       const code = String(body?.code || '').trim().toUpperCase();
       const from = String(body?.from || '').trim().toLowerCase();

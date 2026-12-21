@@ -913,18 +913,23 @@ export default function DotsAndBoxesGame({
             {'\u{1F3F3}\uFE0F'} RESIGN
           </button>
         )}
-        <button
-          type="button"
-          className="pixel-tab"
-          style={{ touchAction: 'manipulation' }}
-          onClick={() => {
-            prevStatusRef.current = null;
-            setOnlineRoom(null);
-            setPhase('SETUP');
-          }}
-        >
-          CHANGE SETUP
-        </button>
+        {!(isOnline && phase === 'PLAYING') && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ touchAction: 'manipulation' }}
+            onClick={() => {
+              if (phase === 'PLAYING' && !window.confirm('End this match and return to setup?')) {
+                return;
+              }
+              prevStatusRef.current = null;
+              setOnlineRoom(null);
+              setPhase('SETUP');
+            }}
+          >
+            CHANGE SETUP
+          </button>
+        )}
       </div>
 
       {phase === 'OVER' && (

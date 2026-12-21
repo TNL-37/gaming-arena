@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { Chess } from 'chess.js';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
-import OnlineLobby from '../../components/OnlineLobby';
+import ChessQueuePanel from '../../components/ChessQueuePanel';
 import ResultModal from '../../components/ResultModal';
 import { playSound } from '../../soundEngine';
 import { useRoomPresence } from '../../useRoomPresence';
@@ -618,13 +618,12 @@ export default function ChessGame({
   if (phase === 'ONLINE_LOBBY') {
     const selectedCfg = getTimeControlConfig(timeControl);
     return (
-      <OnlineLobby
-        gameId="chess"
-        gameTitle="CHESS"
+      <ChessQueuePanel
         entryCost={entryCost}
         accentColor="#10b981"
         currentUserId={currentUserId}
         activeRoom={onlineRoom}
+        selectedTimeControl={selectedCfg}
         onRoomChange={(room) => {
           setSelectedSq(null);
           applyOnlineRoom(room);
@@ -637,7 +636,6 @@ export default function ChessGame({
           setOnlineRoom(null);
           setPhase('SETUP');
         }}
-        extraCreatePayload={{ timeControl: selectedCfg.id }}
         renderCreateExtras={renderTimeControlPicker}
         formatRoomMeta={(room) => {
           const cfg = getTimeControlConfig(room?.state?.timeControl);
@@ -647,7 +645,8 @@ export default function ChessGame({
         }}
         renderWaitingMeta={(room) => {
           const cfg = getTimeControlConfig(room?.state?.timeControl);
-          return `${cfg.label} ${cfg.category.toUpperCase()} \u2022 RATED`;
+          const label = room?.is_public === false ? 'UNRANKED' : 'RATED';
+          return `${cfg.label} ${cfg.category.toUpperCase()} \u2022 ${label}`;
         }}
       />
     );
@@ -1147,19 +1146,21 @@ export default function ChessGame({
         >
           {'\u{1F3F3}\uFE0F'} RESIGN
         </button>
-        <button
-          type="button"
-          className="pixel-tab"
-          style={{ touchAction: 'manipulation' }}
-          onClick={() => {
-            prevStatusRef.current = null;
-            prevPlyRef.current = 0;
-            setOnlineRoom(null);
-            setPhase('SETUP');
-          }}
-        >
-          CHANGE MODE
-        </button>
+        {phase !== 'PLAYING' && (
+          <button
+            type="button"
+            className="pixel-tab"
+            style={{ touchAction: 'manipulation' }}
+            onClick={() => {
+              prevStatusRef.current = null;
+              prevPlyRef.current = 0;
+              setOnlineRoom(null);
+              setPhase('SETUP');
+            }}
+          >
+            CHANGE MODE
+          </button>
+        )}
       </div>
 
       {activeHistory.length > 0 && (
