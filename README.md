@@ -1,85 +1,105 @@
 # Gaming Arena
 
-[![CI](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml)
+A full-stack multiplayer web arcade built with **React**, **Vite**, and **Supabase** (Auth, PostgreSQL with RLS, Realtime, and Edge Functions). Play 8 classic games across solo, vs-Bot, local 2P, and real-time online PvP modes with a server-verified coin economy, leaderboards, and an admin console.
 
-An offline-capable, retro 8-bit multi-game arcade web platform built with **React**, **Vite**, and **React Router**. Features **7 classic games**, a **date-seeded Daily Sudoku Challenge** with streak tracking, a client-side **Arcade Coin Wallet**, and **rule-based Bot AI** for multiplayer matches.
+## Games (8)
 
-**Live Demo:** [https://gaming-arena-pro.vercel.app/](https://gaming-arena-pro.vercel.app/)
+| Game | Modes |
+| --- | --- |
+| **Chess** | Online PvP, Local 2P, vs Bot (Easy / Medium / Hard) |
+| **Dots & Boxes** | Online PvP, Local 2P, vs Bot |
+| **Ludo** | Online PvP, Local 2-4P, vs Bot |
+| **Snake** | Solo |
+| **2048** | Solo |
+| **Minesweeper** | Solo |
+| **Sudoku** | Solo |
+| **Solitaire** | Solo |
 
-## Screenshots
+## Key Features
 
-| Home Hub | Gameplay |
-| :---: | :---: |
-| ![Gaming Arena Hub](docs/hub.png) | ![Gaming Arena Gameplay](docs/gameplay.png) |
+- **Google Auth & Player Profiles:** Free one-time username setup (3-16 chars, validated against blocked/reserved names and uniqueness). Existing players can rename their account by clicking their username in the top bar for **500 coins** (server-verified atomic transaction).
+- **Real-Time Online Multiplayer:** Create/join **public or private** rooms for Chess, Dots & Boxes, and Ludo with Supabase Realtime sync, auto-rejoin on page reload, **Resign**, and **Claim Win (Timeout)** after 180 seconds.
+- **Local / Bot Match Persistence:** Active vs-Bot and Local 2P matches save to `localStorage` (`src/localMatchStorage.js`) so refreshing preserves progress without re-charging entry fees.
+- **Coin Economy & Streaks:**
+  - New accounts start with a **+1,000 coin new user bonus**.
+  - **Free Auto-Refill:** Below **1,000 coins**, balances regenerate **+50 coins every 10 minutes** back up to 1,000.
+  - **Max Balance Limit:** Win payouts and bonuses can stack up to **50,000 coins**.
+  - Win streaks apply payout multipliers and reset on a loss; daily login streaks reset after missing a calendar day in the configured timezone.
+- **Server-Side Security:** Economy writes, room joins/payouts, bans, and username rules run through `SECURITY DEFINER` PostgreSQL RPCs and Supabase Edge Functions. Row-Level Security (RLS) restricts private rooms to participants only and locks down `game_tickets`.
+- **Admin Dashboard (`/admin`):** Manage player balances/bans, blocked usernames, daily login bonus & timezone, and cancel/refund stuck open rooms.
 
+## Demo
 
-## Features
+- **Screenshots:** `docs/hub.png`, `docs/gameplay.png`
+- **Online match demo video:** _TODO - add link or GIF after recording a 2-tab match._
+- **Usage stats:** _TODO - add player / match counts once live._
 
-- **7 Playable Games**
-  - **Single Player (5):** Snake, 2048, Minesweeper, Sudoku (Easy/Medium/Hard + **Daily Challenge** with streak counter & 3-hint limit), Klondike Solitaire
-  - **Multiplayer (2):** Ludo (2–4 players, animated dice) and Dots & Boxes (2–4 players, selectable 5×5, 7×7, and 9×9 grids)
-- **Daily Sudoku Challenge:** Uses a deterministic Mulberry32 PRNG seeded by the current date (`YYYY-MM-DD`) so every player gets the same unique-solution puzzle each day, with local streak persistence.
-- **Offline Arcade Coin Loop:** Client-side wallet stored in `localStorage` (1,000 coin cap, regenerates +50 coins every 10 minutes based on elapsed timestamps). *Note: This is a casual offline arcade loop, not a server-verified economy.*
-- **Heuristic Bot AI & Custom Lobbies:** Toggle any multiplayer slot between Human and automated rule-based Bot, and customize player names.
-  - **Ludo Bot:** Scores captures, safe tiles, home-stretch entry, and escaping nearby opponents.
-  - **Dots & Boxes Bot:** Takes 3-sided boxes, prefers safe lines, and simulates chain lengths to minimize forced sacrifices.
-- **Retro Arcade UI:** Pixel typography (`Press Start 2P` & `VT323`), in-game `? How to Play` modals, and animated Win/Lose + Multiplayer Podium Rank modals.
-
-## Architecture & Project Structure
-
-All 7 games and the coin wallet follow a **pure-engine / UI split**: core rules, move validation, board generation, and bot heuristics live in framework-free `*Engine.js` modules, while React components handle rendering and input. This keeps game logic deterministic and directly unit-testable with Vitest.
+## Project Structure
 
 ```text
-src/
-├── App.jsx                         # Multi-page Hub & React Router routes
-├── walletEngine.js                 # Pure coin refill math & JSON validation
-├── useCoinWallet.js                # React hook binding walletEngine to localStorage
-├── components/
-│   ├── ResultModal.jsx             # Reusable Win/Lose & 1st-4th Podium modal
-│   └── ui.test.jsx                 # Testing Library UI & hook tests
-└── games/
-    ├── engines.test.js             # Vitest unit suite across all 8 engines
-    ├── snake/                      # snakeEngine.js + SnakeGame.jsx (HTML5 Canvas)
-    ├── game2048/                   # game2048Engine.js + Game2048.jsx
-    ├── minesweeper/                # minesweeperEngine.js + MinesweeperGame.jsx
-    ├── sudoku/                     # sudokuEngine.js (MRV solver + Daily PRNG) + SudokuGame.jsx
-    ├── solitaire/                  # solitaireEngine.js + SolitaireGame.jsx
-    ├── ludo/                       # ludoEngine.js + LudoGame.jsx
-    └── dots-and-boxes/             # dotsEngine.js + DotsAndBoxesGame.jsx
+gaming-arena/
+├── .github/workflows/ci.yml
+├── docs/
+│   ├── gameplay.png
+│   └── hub.png
+├── src/
+│   ├── components/
+│   │   ├── AdminDashboard.jsx
+│   │   ├── OnlineLobby.jsx
+│   │   ├── ResultModal.jsx
+│   │   └── ui.test.jsx
+│   ├── games/
+│   │   ├── chess/          # ChessGame.jsx, chessEngine.js
+│   │   ├── dots-and-boxes/ # DotsAndBoxesGame.jsx, dotsEngine.js
+│   │   ├── game2048/       # Game2048.jsx, game2048Engine.js
+│   │   ├── ludo/           # LudoGame.jsx, ludoEngine.js
+│   │   ├── minesweeper/    # MinesweeperGame.jsx, minesweeperEngine.js
+│   │   ├── snake/          # SnakeGame.jsx, snakeEngine.js
+│   │   ├── solitaire/      # SolitaireGame.jsx, solitaireEngine.js
+│   │   ├── sudoku/         # SudokuGame.jsx, sudokuEngine.js
+│   │   └── engines.test.js
+│   ├── App.jsx
+│   ├── localMatchStorage.js
+│   ├── main.jsx
+│   ├── supabaseClient.js
+│   ├── useAuth.js
+│   ├── useCoinWallet.js
+│   └── walletEngine.js
+├── supabase/
+│   ├── functions/
+│   │   ├── chess-server/index.ts
+│   │   ├── dots-server/index.ts
+│   │   └── ludo-server/index.ts
+│   └── migrations/
+│       ├── 20260101000001_schema.sql
+│       ├── 20260101000002_fix_permissions_and_rejoin.sql
+│       ├── 20260101000003_admin_and_login_streak.sql
+│       ├── 20260101000004_bans_and_blocked_usernames.sql
+│       └── 20260101000005_online_finish_dots_ludo.sql
+├── package.json
+├── vercel.json
+└── vite.config.js
 ```
 
-## Controls & Accessibility
+## Local Setup
 
-| Game | Keyboard | Mouse / Click | Touch / Mobile |
-| :--- | :--- | :--- | :--- |
-| **Snake** | Arrow Keys / WASD, Space (Pause) | On-screen D-pad | On-screen D-pad |
-| **2048** | Arrow Keys / WASD | On-screen D-pad | Swipe gestures + D-pad |
-| **Minesweeper** | — | Left-click dig, Right-click flag | Tap + `FLAG MODE` toggle |
-| **Sudoku** | `1–9` to fill, `Backspace`/`0` to clear | Click cell + number pad | Tap cell + number pad |
-| **Solitaire** | — | Click to select & move cards | Tap to select & move cards |
-| **Ludo** | — | Click dice & highlighted tokens | Tap dice & highlighted tokens |
-| **Dots & Boxes** | — | Click line segments | Tap line segments |
+1. Install dependencies: `npm install`
+2. Add `.env.local` with `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`
+3. Apply the numbered files in `supabase/migrations/` in order
+4. Deploy Edge Functions (`chess-server`, `dots-server`, `ludo-server`)
+5. Run locally: `npm run dev`
 
-## Tech Stack & Tooling
-
-- **Frontend:** React, Vite, React Router (`react-router-dom`), HTML5 Canvas
-- **Testing & Quality:** Vitest, `@vitest/coverage-v8`, React Testing Library, `jsdom`, Oxlint
-- **CI/CD:** GitHub Actions (`lint` → `test:coverage` → `build`) + Vercel auto-deploy
-
-## Run Locally
+## Scripts
 
 ```bash
-git clone https://github.com/TNL-37/gaming-arena.git
-cd gaming-arena
-npm install
-npm run dev
+npm run dev           # Start Vite dev server
+npm run build         # Production build
+npm run lint          # Run oxlint
+npm test              # Run Vitest suite
+npm run test:coverage # Run Vitest with coverage
 ```
 
-### Scripts
+## Known Limitations
 
-```bash
-npm run lint           # Run Oxlint static analysis
-npm test               # Run Vitest unit & component tests
-npm run test:coverage  # Run tests with V8 coverage report
-npm run build          # Build production bundle
-```
+- Solo and vs-Bot results are currently reported by the client and guarded by server-side duration/rate/score checks (`finish_game_session`). Online PvP matches (Chess, Dots & Boxes, Ludo) are fully server-validated through Edge Functions.
+- Edge Functions and SQL RPCs do not yet have automated server-side test suites.
