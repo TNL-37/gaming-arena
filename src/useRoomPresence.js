@@ -26,11 +26,13 @@ export function computePresenceStatus({
 
   const estimatedServerNow = serverNowMs + elapsedSinceSyncMs;
   const disconnectedOpponents = [];
+  let validOppCount = 0;
   let maxRemainingSec = 0;
 
   for (const opp of opponents) {
     const oppId = opp?.id;
     if (!oppId) continue;
+    validOppCount += 1;
 
     const rawSeen = peerLastSeen[oppId];
     const parsedSeen = typeof rawSeen === 'string' ? Date.parse(rawSeen) : NaN;
@@ -57,6 +59,14 @@ export function computePresenceStatus({
         remainingSec,
       });
     }
+  }
+
+  if (validOppCount === 0) {
+    return {
+      disconnectedOpponents: [],
+      canClaimDisconnect: false,
+      claimRemainingSec: DISCONNECT_GRACE_SEC,
+    };
   }
 
   return {

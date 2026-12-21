@@ -36,6 +36,14 @@ jobs:
         run: npx playwright install chromium --with-deps
 
       - name: Run Playwright E2E smoke tests
+        # Online Chess E2E runs when these 6 GitHub Secrets are set; skips cleanly otherwise.
+        env:
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.E2E_SUPABASE_PUBLISHABLE_KEY }}
+          E2E_USER1_EMAIL: ${{ secrets.E2E_USER1_EMAIL }}
+          E2E_USER1_PASSWORD: ${{ secrets.E2E_USER1_PASSWORD }}
+          E2E_USER2_EMAIL: ${{ secrets.E2E_USER2_EMAIL }}
+          E2E_USER2_PASSWORD: ${{ secrets.E2E_USER2_PASSWORD }}
         run: npm run test:e2e
 
       - name: Upload Playwright report on failure
@@ -71,7 +79,7 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v3
         with:
-          version: latest
+          version: 3.7.0
 
       - name: Initialize local config if missing
         run: |
