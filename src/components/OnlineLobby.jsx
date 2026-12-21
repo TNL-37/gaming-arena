@@ -4,15 +4,29 @@ import { useSocial, getFriendPresence } from '../useFriendsAndPresence';
 
 const WAITING_TIMEOUT_MS = 5 * 60_000;
 
+function getDefaultRoomMeta(gameId, room, isList = false) {
+  const st = room?.state;
+  if (!st || typeof st !== 'object') return null;
+  if (gameId === 'dots-and-boxes') {
+    const size = Number(st.gridSize) || 5;
+    return `${size}x${size} GRID`;
+  }
+  if (gameId === 'ludo') {
+    if (isList) return null; // List row already shows current/max players (e.g. 1/4P)
+    const maxP = Number(st.maxPlayers) || 2;
+    return `MAX ${maxP}P`;
+  }
+  if (gameId === 'chess' && st.timeControl) {
+    return String(st.timeControl);
+  }
+  return null;
+}
+
 async function fetchPublicRooms(gameId) {
   if (!supabase) return { data: [], error: null };
-  const cols =
-    gameId === 'chess' || gameId === 'ludo'
-      ? 'code, host_id, entry_cost, players, status, updated_at, is_public, state'
-      : 'code, host_id, entry_cost, players, status, updated_at, is_public';
   let query = supabase
     .from('game_rooms')
-    .select(cols)
+    .select('code, host_id, entry_cost, players, status, updated_at, is_public, state')
     .eq('game_id', gameId)
     .eq('status', 'waiting')
     .eq('is_public', true);
@@ -296,7 +310,9 @@ export default function OnlineLobby({
   };
 
   if (activeRoom && activeRoom.status === 'waiting') {
-    const waitingMeta = renderWaitingMeta ? renderWaitingMeta(activeRoom) : null;
+    const waitingMeta = renderWaitingMeta
+      ? renderWaitingMeta(activeRoom)
+      : getDefaultRoomMeta(gameId, activeRoom, false);
     const seatedPlayers = Array.isArray(activeRoom.players) ? activeRoom.players : [];
     const isHost = activeRoom.host_id === currentUserId;
     const maxSlots =
@@ -761,7 +777,9 @@ export default function OnlineLobby({
               const maxSlots =
                 gameId === 'ludo' ? Number(room.state?.maxPlayers) || 2 : 2;
               const isFull = roomPlayers.length >= maxSlots;
-              const extraMeta = formatRoomMeta ? formatRoomMeta(room) : null;
+              const extraMeta = formatRoomMeta
+                ? formatRoomMeta(room)
+                : getDefaultRoomMeta(gameId, room, true);
               return (
                 <div
                   key={room.code}
