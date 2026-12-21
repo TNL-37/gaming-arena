@@ -1,8 +1,9 @@
+import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { Chess } from 'npm:chess.js@1.4.0';
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': 'https://gaming-arena-pro.vercel.app',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
@@ -39,9 +40,7 @@ function getChessStatus(chess: Chess) {
 }
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  if (req.method === 'OPTIONS') return handleOptions(req);
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -75,7 +74,7 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
         p_is_public: isPublic,
       });
-      if (error) return jsonResponse({ ok: false, error: error.message }, 400);
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(data);
     }
 
@@ -84,7 +83,7 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return jsonResponse({ ok: false, error: error.message }, 400);
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(data);
     }
 
@@ -93,7 +92,7 @@ Deno.serve(async (req) => {
         p_code: String(body?.code || ''),
         p_user_id: user.id,
       });
-      if (error) return jsonResponse({ ok: false, error: error.message }, 400);
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(data);
     }
 
@@ -167,7 +166,7 @@ Deno.serve(async (req) => {
         p_result: status.isOver ? status : null,
       });
 
-      if (error) return jsonResponse({ ok: false, error: error.message }, 400);
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(data);
     }
 
@@ -177,14 +176,15 @@ Deno.serve(async (req) => {
         p_user_id: user.id,
         p_action: action,
       });
-      if (error) return jsonResponse({ ok: false, error: error.message }, 400);
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('chess-server', action, error) }, 400);
       return jsonResponse(data);
     }
 
     return jsonResponse({ ok: false, error: 'invalid_action' }, 400);
   } catch (err) {
+    logEvent('error', 'chess-server', 'unhandled_exception', { message: err instanceof Error ? err.message : String(err) });
     return jsonResponse(
-      { ok: false, error: err instanceof Error ? err.message : 'server_error' },
+      { ok: false, error: 'server_error' },
       500
     );
   }
