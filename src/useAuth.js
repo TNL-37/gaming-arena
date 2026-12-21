@@ -8,6 +8,7 @@ function mapSessionError(code, fallback) {
   if (code === 'insufficient_coins') return 'Not enough coins. Wait for your next free refill!';
   if (code === 'too_fast') return 'Match finished too fast to verify. Please play a full round.';
   if (code === 'rate_limited') return 'Too many wins in a minute. Take a short breather!';
+  if (code === 'daily_limit_reached') return 'Daily solo/bot reward limit reached (30/day). Try again tomorrow or play online PvP!';
   if (code === 'invalid_or_used_ticket' || code === 'invalid_ticket') {
     return 'Match ticket expired or was already used. Start a new round.';
   }
