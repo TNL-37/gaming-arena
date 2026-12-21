@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, Suspense } from 'react';
+import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
