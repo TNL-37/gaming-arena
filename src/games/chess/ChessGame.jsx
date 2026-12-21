@@ -181,7 +181,7 @@ export default function ChessGame({
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('chess', currentUserId);
     }
-  }, [mode, phase, difficulty, playerColor, fen, lastMove, history, currentUserId]);
+  }, [mode, phase, difficulty, playerColor, colorChoice, fen, lastMove, history, currentUserId]);
 
   useEffect(() => {
     if (propUserId || !isSupabaseConfigured || !supabase) return;
