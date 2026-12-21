@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
+const PAGE_SIZE = 50;
+
 const TIMEZONE_OPTIONS = [
   'UTC',
   'Asia/Kolkata',
@@ -73,8 +75,10 @@ export default function AdminDashboard({
   const [notice, setNotice] = useState('');
   const [dashboard, setDashboard] = useState(null);
 
-  // User list controls
+  // User list controls (server-side search + pagination)
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [pageOffset, setPageOffset] = useState(0);
   const [filterMode, setFilterMode] = useState('all');
   const [sortBy, setSortBy] = useState('last_active');
 
@@ -108,15 +112,30 @@ export default function AdminDashboard({
   const [busyRoomCode, setBusyRoomCode] = useState('');
   const [confirmRefundCode, setConfirmRefundCode] = useState('');
 
-  const loadDashboard = useCallback(async () => {
+  useEffect(() => {
+    const id = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPageOffset(0);
+    }, 300);
+    return () => clearTimeout(id);
+  }, [search]);
+
+  const loadDashboard = useCallback(async (opts = {}) => {
     if (!supabase || !isAdmin) {
       setLoading(false);
       return;
     }
+    const targetOffset = opts.offset ?? pageOffset;
+    const targetSearch = opts.query ?? debouncedSearch;
+
     setLoading(true);
     setError('');
     try {
-      const { data, error: qErr } = await supabase.rpc('admin_get_dashboard');
+      const { data, error: qErr } = await supabase.rpc('admin_get_dashboard', {
+        p_limit: PAGE_SIZE,
+        p_offset: targetOffset,
+        p_search: targetSearch.trim() || null,
+      });
       if (qErr || !data?.ok) {
         setError(qErr?.message || 'Could not load admin dashboard.');
         return;
@@ -132,7 +151,7 @@ export default function AdminDashboard({
     } finally {
       setLoading(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, pageOffset, debouncedSearch]);
 
   useEffect(() => {
     if (lockState === 'ready' && isAdmin) {
@@ -165,6 +184,13 @@ export default function AdminDashboard({
     [dashboard]
   );
 
+  const usersPagination = dashboard?.users_pagination || {
+    total: users.length,
+    limit: PAGE_SIZE,
+    offset: pageOffset,
+    has_more: false,
+  };
+
   const rooms = useMemo(
     () => (Array.isArray(dashboard?.rooms) ? dashboard.rooms : []),
     [dashboard]
@@ -176,12 +202,7 @@ export default function AdminDashboard({
   );
 
   const filteredUsers = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const list = users.filter((u) => {
-      if (q) {
-        const hay = `${u.username || ''} ${u.email || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       if (filterMode === 'active_24h') {
         return u.days_since_active !== null && Number(u.days_since_active) <= 1;
       }
@@ -210,7 +231,7 @@ export default function AdminDashboard({
       return Date.parse(b.last_active_at || 0) - Date.parse(a.last_active_at || 0);
     });
     return sorted;
-  }, [users, search, filterMode, sortBy]);
+  }, [users, filterMode, sortBy]);
 
   const matchingExistingUsers = useCallback(
     (rule) => {
@@ -500,7 +521,7 @@ export default function AdminDashboard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gaming-arena-users-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `gaming-arena-users-page-${Math.floor(pageOffset / PAGE_SIZE) + 1}-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -563,6 +584,12 @@ export default function AdminDashboard({
     ? TIMEZONE_OPTIONS
     : [streakTimezone, ...TIMEZONE_OPTIONS];
 
+  const totalMatching = Number(usersPagination.total ?? users.length);
+  const currentStart = totalMatching === 0 ? 0 : pageOffset + 1;
+  const currentEnd = Math.min(totalMatching, pageOffset + users.length);
+  const hasPrev = pageOffset > 0;
+  const hasNext = Boolean(usersPagination.has_more);
+
   const inputStyle = {
     padding: '10px 12px',
     background: '#0b1021',
@@ -592,7 +619,7 @@ export default function AdminDashboard({
           type="button"
           className="pixel-tab pixel-tab-sm"
           style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
-          onClick={loadDashboard}
+          onClick={() => loadDashboard()}
           disabled={loading}
         >
           {loading ? 'LOADING...' : 'REFRESH'}
@@ -681,7 +708,7 @@ export default function AdminDashboard({
           className={`pixel-tab ${tab === 'users' ? 'active' : ''}`}
           onClick={() => setTab('users')}
         >
-          USERS ({users.length})
+          USERS ({totalMatching})
         </button>
         <button
           type="button"
@@ -725,7 +752,7 @@ export default function AdminDashboard({
           >
             <input
               type="text"
-              placeholder="Search username or email..."
+              placeholder="Search username or email (server)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{ ...inputStyle, flex: 1, minWidth: '200px' }}
@@ -735,7 +762,7 @@ export default function AdminDashboard({
               onChange={(e) => setFilterMode(e.target.value)}
               style={inputStyle}
             >
-              <option value="all">All Users</option>
+              <option value="all">Page Filter: All</option>
               <option value="active_24h">Active 24h</option>
               <option value="active_7d">Active 7d</option>
               <option value="inactive_7d">Inactive 7d+</option>
@@ -900,8 +927,42 @@ export default function AdminDashboard({
                   </tbody>
                 </table>
               </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  marginTop: '14px',
+                }}
+              >
+                <span style={{ color: '#94a3b8', fontSize: '17px' }}>
+                  Showing {currentStart}&ndash;{currentEnd} of {totalMatching} users
+                </span>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="pixel-tab pixel-tab-sm"
+                    disabled={!hasPrev || loading}
+                    onClick={() => setPageOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+                  >
+                    {'\u2190'} PREV
+                  </button>
+                  <button
+                    type="button"
+                    className="pixel-tab pixel-tab-sm"
+                    disabled={!hasNext || loading}
+                    onClick={() => setPageOffset((prev) => prev + PAGE_SIZE)}
+                  >
+                    NEXT {'\u2192'}
+                  </button>
+                </div>
+              </div>
+
               <p style={{ color: '#94a3b8', fontSize: '16px', marginTop: '10px' }}>
-                Note: Missing 1 full calendar day resets a player&apos;s login streak to 1 (not 0) on their next visit; win streak only resets on a loss.
+                Note: Missing 1 full calendar day resets a player&apos;s login streak to 1 (not 0) on their next visit; win streak only resets on a loss. Filter/sort/CSV apply to the current page.
               </p>
             </>
           )}
@@ -924,7 +985,7 @@ export default function AdminDashboard({
               BLOCKED &amp; RESERVED USERNAMES
             </h2>
             <p style={{ color: '#cbd5e1', fontSize: '18px' }}>
-              Blocks new signups from claiming these names (case-insensitive). Existing accounts are flagged below so you can ban them in Users if needed.
+              Blocks new signups from claiming these names (case-insensitive). Existing accounts on the current users page are flagged below so you can ban them in Users if needed.
             </p>
           </div>
 
@@ -995,7 +1056,7 @@ export default function AdminDashboard({
                     <th>TERM</th>
                     <th>MATCH</th>
                     <th>REASON</th>
-                    <th>EXISTING MATCHES</th>
+                    <th>EXISTING MATCHES (PAGE)</th>
                     <th>ACTION</th>
                   </tr>
                 </thead>
