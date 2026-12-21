@@ -1,9 +1,11 @@
-export const PLAYER_SLOTS = [
-  { id: 0, defaultName: 'RED', color: '#f43f5e', startIdx: 0 },
-  { id: 1, defaultName: 'GREEN', color: '#22c55e', startIdx: 13 },
-  { id: 2, defaultName: 'YELLOW', color: '#facc15', startIdx: 26 },
-  { id: 3, defaultName: 'BLUE', color: '#3b82f6', startIdx: 39 },
-];
+import {
+  PLAYER_SLOTS,
+  SAFE_GLOBAL_INDICES,
+  getMovableTokens,
+  applyTokenMove,
+} from '../../../supabase/functions/_shared/ludoRules.js';
+
+export { PLAYER_SLOTS, SAFE_GLOBAL_INDICES, getMovableTokens, applyTokenMove };
 
 export const OUTER_TRACK = [
   [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
@@ -33,8 +35,6 @@ export const YARD_SPOTS = {
   2: [[11, 11], [11, 12], [12, 11], [12, 12]],
   3: [[11, 2], [11, 3], [12, 2], [12, 3]],
 };
-
-export const SAFE_GLOBAL_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
 
 export const SAFE_COORD_KEYS = new Set(
   Array.from(SAFE_GLOBAL_INDICES).map((idx) => {
@@ -69,58 +69,6 @@ export function getStepSequence(fromStep, rolledValue) {
     steps.push(s);
   }
   return steps;
-}
-
-export function getMovableTokens(tokens, dice) {
-  const movable = [];
-  tokens.forEach((step, idx) => {
-    if (step === -1 && dice === 6) movable.push(idx);
-    else if (step >= 0 && step + dice <= 56) movable.push(idx);
-  });
-  return movable;
-}
-
-export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
-  const current = players[turnIdx];
-  const step = current.tokens[tokenIdx];
-  const newStep = step === -1 ? 0 : step + rolledValue;
-  let captured = false;
-  const capturedNames = [];
-
-  const nextPlayers = players.map((p, pIdx) => {
-    if (pIdx === turnIdx) {
-      const updatedTokens = [...p.tokens];
-      updatedTokens[tokenIdx] = newStep;
-      return { ...p, tokens: updatedTokens };
-    }
-    return { ...p, tokens: [...p.tokens] };
-  });
-
-  if (newStep >= 0 && newStep <= 50) {
-    const myGlobal = (PLAYER_SLOTS[current.slotId].startIdx + newStep) % 52;
-    if (!SAFE_GLOBAL_INDICES.has(myGlobal)) {
-      nextPlayers.forEach((opp, oIdx) => {
-        if (oIdx === turnIdx) return;
-        opp.tokens = opp.tokens.map((oppStep) => {
-          if (oppStep >= 0 && oppStep <= 50) {
-            const oppGlobal = (PLAYER_SLOTS[opp.slotId].startIdx + oppStep) % 52;
-            if (oppGlobal === myGlobal) {
-              captured = true;
-              capturedNames.push(opp.name);
-              return -1;
-            }
-          }
-          return oppStep;
-        });
-      });
-    }
-  }
-
-  const reachedHome = newStep === 56;
-  const won = nextPlayers[turnIdx].tokens.every((t) => t === 56);
-  const extraTurn = rolledValue === 6 || captured || reachedHome;
-
-  return { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn };
 }
 
 export function chooseBestBotToken(players, turnIdx, movable, dice) {
