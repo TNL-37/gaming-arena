@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import OnlineLobby from '../../components/OnlineLobby';
 import ResultModal from '../../components/ResultModal';
@@ -75,33 +76,39 @@ export default function LudoGame({
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+  const savedLocalRef = useRef(hasInitialOnline ? null : loadLocalMatch('ludo', propUserId));
+  const hasSavedLocal = !hasInitialOnline && savedLocalRef.current?.phase === 'PLAYING' && Array.isArray(savedLocalRef.current?.players) && savedLocalRef.current.players.length >= 2;
 
   const [phase, setPhase] = useState(() =>
     hasInitialOnline
       ? initialRoom.status === 'playing'
         ? 'PLAYING'
         : 'ONLINE_LOBBY'
-      : 'SETUP'
+      : hasSavedLocal
+        ? 'PLAYING'
+        : 'SETUP'
   ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
   const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'local')); // 'local' | 'online'
-  const [playerCount, setPlayerCount] = useState(2);
+  const [playerCount, setPlayerCount] = useState(() => (hasSavedLocal ? (savedLocalRef.current.playerCount || 2) : 2));
   const [configs, setConfigs] = useState(() =>
-    PLAYER_SLOTS.map((slot) => ({
-      slotId: slot.id,
-      name: slot.defaultName,
-      color: slot.color,
-      isBot: slot.id !== 0,
-    }))
+    hasSavedLocal && Array.isArray(savedLocalRef.current.configs)
+      ? savedLocalRef.current.configs
+      : PLAYER_SLOTS.map((slot) => ({
+          slotId: slot.id,
+          name: slot.defaultName,
+          color: slot.color,
+          isBot: slot.id !== 0,
+        }))
   );
 
   // Local state
-  const [players, setPlayers] = useState([]);
-  const [turnIdx, setTurnIdx] = useState(0);
-  const [dice, setDice] = useState(null);
+  const [players, setPlayers] = useState(() => (hasSavedLocal ? savedLocalRef.current.players : []));
+  const [turnIdx, setTurnIdx] = useState(() => (hasSavedLocal && Number.isInteger(savedLocalRef.current.turnIdx) ? savedLocalRef.current.turnIdx : 0));
+  const [dice, setDice] = useState(() => (hasSavedLocal ? (savedLocalRef.current.dice ?? null) : null));
   const [rolling, setRolling] = useState(false);
   const [animating, setAnimating] = useState(false);
-  const [movableTokens, setMovableTokens] = useState([]);
-  const [eventBanner, setEventBanner] = useState('');
+  const [movableTokens, setMovableTokens] = useState(() => (hasSavedLocal && Array.isArray(savedLocalRef.current.movableTokens) ? savedLocalRef.current.movableTokens : []));
+  const [eventBanner, setEventBanner] = useState(() => (hasSavedLocal ? (savedLocalRef.current.eventBanner || '') : ''));
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
@@ -123,6 +130,24 @@ export default function LudoGame({
   };
 
   useEffect(() => () => clearTimers(), []);
+
+  useEffect(() => {
+    if (mode === 'online') return;
+    if (phase === 'PLAYING' && players.length >= 2) {
+      saveLocalMatch('ludo', currentUserId, {
+        phase,
+        playerCount,
+        configs,
+        players,
+        turnIdx,
+        dice,
+        movableTokens,
+        eventBanner,
+      });
+    } else if (phase === 'OVER' || phase === 'SETUP') {
+      clearLocalMatch('ludo', currentUserId);
+    }
+  }, [mode, phase, playerCount, configs, players, turnIdx, dice, movableTokens, eventBanner, currentUserId]);
 
   useEffect(() => {
     onActiveRoomChangeRef.current = onActiveRoomChange;
