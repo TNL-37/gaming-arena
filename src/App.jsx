@@ -2,7 +2,8 @@ import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, S
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
-import { isSoundMuted, setSoundMuted, getMusicVolume, setMusicVolume, getSfxVolume, setSfxVolume, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
+import { isSoundMuted, setSoundMuted, getMusicVolume, setMusicVolume, getSfxVolume, setSfxVolume, getSoundSnapshot,
+  subscribeSoundState, playSound, unlockAudio } from './soundEngine';
 import { supabase } from './supabaseClient';
 import {
   MAX_COINS,
@@ -47,6 +48,9 @@ async function fetchActiveRoomsForUser(userId) {
   }
 }
 
+const SERVER_AUDIO_SNAPSHOT = Object.freeze({ muted: false, musicVolume: 35, sfxVolume: 80 });
+const getServerAudioSnapshot = () => SERVER_AUDIO_SNAPSHOT;
+
 export default function App() {
   const [showCoinsGuide, setShowCoinsGuide] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
@@ -85,13 +89,14 @@ export default function App() {
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const audioMenuRef = useRef(null);
   const audioState = useSyncExternalStore(
-    subscribeSoundState,
+    getSoundSnapshot,
+  subscribeSoundState,
     () => ({
       muted: isSoundMuted(),
       musicVolume: getMusicVolume(),
       sfxVolume: getSfxVolume(),
     }),
-    () => ({ muted: false, musicVolume: 35, sfxVolume: 80 })
+    getServerAudioSnapshot
   );
   const { muted, musicVolume, sfxVolume } = audioState;
 

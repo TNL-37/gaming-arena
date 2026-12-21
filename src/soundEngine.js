@@ -1,4 +1,4 @@
-﻿const MUTE_STORAGE_KEY = 'gaming_arena_sound_muted';
+const MUTE_STORAGE_KEY = 'gaming_arena_sound_muted';
 const MUSIC_VOL_KEY = 'gaming_arena_music_volume';
 const SFX_VOL_KEY = 'gaming_arena_sfx_volume';
 const DEFAULT_MUSIC_VOL = 35;
@@ -243,6 +243,22 @@ export function playSound(name) {
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     SFX[name](ctx);
   } catch {}
+}
+
+let cachedSnapshot = null;
+export function getSoundSnapshot() {
+  const muted = isSoundMuted();
+  const musicVolume = getMusicVolume();
+  const sfxVolume = getSfxVolume();
+  if (
+    !cachedSnapshot ||
+    cachedSnapshot.muted !== muted ||
+    cachedSnapshot.musicVolume !== musicVolume ||
+    cachedSnapshot.sfxVolume !== sfxVolume
+  ) {
+    cachedSnapshot = { muted, musicVolume, sfxVolume };
+  }
+  return cachedSnapshot;
 }
 
 export function resetSoundEngineForTests() {
