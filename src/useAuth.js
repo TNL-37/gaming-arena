@@ -20,17 +20,30 @@ function mapSessionError(code, fallback) {
 
 export function useAuth() {
   const [user, setUser] = useState(null);
-  const [profile, setProfile] = useState(null);
-  const [bannedInfo, setBannedInfo] = useState(null);
-  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [profileState, setProfileState] = useState({ ownerId: null, data: null });
+  const [bannedState, setBannedState] = useState({ ownerId: null, data: null });
+  const [clockOffsetState, setClockOffsetState] = useState({ ownerId: null, value: 0 });
+  const [dailyBonusState, setDailyBonusState] = useState({ ownerId: null, data: null });
+  const [profileStatus, setProfileStatus] = useState({ key: null, error: '' });
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [profileLoadError, setProfileLoadError] = useState('');
   const [authError, setAuthError] = useState('');
-  const [dailyBonusNotice, setDailyBonusNotice] = useState(null);
   const [reloadCount, setReloadCount] = useState(0);
 
   const userId = user?.id ?? null;
+  const profileKey = supabase && userId ? `${userId}:${reloadCount}` : null;
+
+  const profile =
+    supabase && userId && profileState.ownerId === userId ? profileState.data : null;
+  const bannedInfo =
+    supabase && userId && bannedState.ownerId === userId ? bannedState.data : null;
+  const clockOffsetMs =
+    supabase && userId && clockOffsetState.ownerId === userId ? clockOffsetState.value : 0;
+  const dailyBonusNotice =
+    supabase && userId && dailyBonusState.ownerId === userId ? dailyBonusState.data : null;
+  const profileLoading = Boolean(profileKey && profileStatus.key !== profileKey);
+  const profileLoadError =
+    profileKey && profileStatus.key === profileKey ? profileStatus.error : '';
+
   const activeUserRef = useRef(userId);
   const syncInFlightRef = useRef(false);
   const syncQueuedRef = useRef(false);
@@ -41,37 +54,44 @@ export function useAuth() {
 
   const applyServerSnapshot = useCallback(
     (payload) => {
-      if (!payload || typeof payload !== 'object') return;
+      if (!payload || typeof payload !== 'object' || !userId) return;
 
       if (typeof payload.server_now === 'string') {
         const parsedServerMs = Date.parse(payload.server_now);
         if (Number.isFinite(parsedServerMs)) {
-          setClockOffsetMs(parsedServerMs - Date.now());
+          setClockOffsetState({ ownerId: userId, value: parsedServerMs - Date.now() });
         }
       }
 
       if (payload.is_banned === true || payload.error === 'account_banned') {
-        setBannedInfo({
-          reason: typeof payload.banned_reason === 'string' ? payload.banned_reason : '',
-          bannedAt: typeof payload.banned_at === 'string' ? payload.banned_at : null,
+        setBannedState({
+          ownerId: userId,
+          data: {
+            reason: typeof payload.banned_reason === 'string' ? payload.banned_reason : '',
+            bannedAt: typeof payload.banned_at === 'string' ? payload.banned_at : null,
+          },
         });
       } else if (payload.is_banned === false) {
-        setBannedInfo(null);
+        setBannedState({ ownerId: userId, data: null });
       }
 
       const bonusAwarded = Number(payload.daily_bonus_awarded);
       if (Number.isFinite(bonusAwarded) && bonusAwarded > 0) {
         const ls = Number(payload.login_streak);
-        setDailyBonusNotice({
-          amount: bonusAwarded,
-          loginStreak: Number.isFinite(ls) ? ls : 1,
+        setDailyBonusState({
+          ownerId: userId,
+          data: {
+            amount: bonusAwarded,
+            loginStreak: Number.isFinite(ls) ? ls : 1,
+          },
         });
       }
 
-      setProfile((prev) => {
+      setProfileState((prevState) => {
+        const prev = prevState.ownerId === userId ? prevState.data : null;
         const id = payload.id ?? prev?.id ?? userId;
         const username = payload.username ?? prev?.username ?? '';
-        if (!id || !username) return prev;
+        if (!id || !username) return prevState;
 
         const nextCoins = Number(payload.coins);
         const nextStreak = Number(payload.streak);
@@ -80,35 +100,38 @@ export function useAuth() {
         const nextBestLoginStreak = Number(payload.best_login_streak);
 
         return {
-          id,
-          username,
-          coins: Number.isFinite(nextCoins) ? nextCoins : (prev?.coins ?? 0),
-          streak: Number.isFinite(nextStreak) ? nextStreak : (prev?.streak ?? 0),
-          best_streak: Number.isFinite(nextBestStreak)
-            ? nextBestStreak
-            : (prev?.best_streak ?? 0),
-          login_streak: Number.isFinite(nextLoginStreak)
-            ? nextLoginStreak
-            : (prev?.login_streak ?? 0),
-          best_login_streak: Number.isFinite(nextBestLoginStreak)
-            ? nextBestLoginStreak
-            : (prev?.best_login_streak ?? 0),
-          last_login_date:
-            typeof payload.last_login_date === 'string'
-              ? payload.last_login_date
-              : (prev?.last_login_date ?? null),
-          last_seen_at:
-            typeof payload.last_seen_at === 'string'
-              ? payload.last_seen_at
-              : (prev?.last_seen_at ?? null),
-          is_admin:
-            typeof payload.is_admin === 'boolean'
-              ? payload.is_admin
-              : (prev?.is_admin ?? false),
-          last_refill_at:
-            typeof payload.last_refill_at === 'string'
-              ? payload.last_refill_at
-              : (prev?.last_refill_at ?? new Date().toISOString()),
+          ownerId: userId,
+          data: {
+            id,
+            username,
+            coins: Number.isFinite(nextCoins) ? nextCoins : (prev?.coins ?? 0),
+            streak: Number.isFinite(nextStreak) ? nextStreak : (prev?.streak ?? 0),
+            best_streak: Number.isFinite(nextBestStreak)
+              ? nextBestStreak
+              : (prev?.best_streak ?? 0),
+            login_streak: Number.isFinite(nextLoginStreak)
+              ? nextLoginStreak
+              : (prev?.login_streak ?? 0),
+            best_login_streak: Number.isFinite(nextBestLoginStreak)
+              ? nextBestLoginStreak
+              : (prev?.best_login_streak ?? 0),
+            last_login_date:
+              typeof payload.last_login_date === 'string'
+                ? payload.last_login_date
+                : (prev?.last_login_date ?? null),
+            last_seen_at:
+              typeof payload.last_seen_at === 'string'
+                ? payload.last_seen_at
+                : (prev?.last_seen_at ?? null),
+            is_admin:
+              typeof payload.is_admin === 'boolean'
+                ? payload.is_admin
+                : (prev?.is_admin ?? false),
+            last_refill_at:
+              typeof payload.last_refill_at === 'string'
+                ? payload.last_refill_at
+                : (prev?.last_refill_at ?? new Date().toISOString()),
+          },
         };
       });
     },
@@ -154,55 +177,55 @@ export function useAuth() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !userId) {
-      setProfile(null);
-      setBannedInfo(null);
-      setClockOffsetMs(0);
-      setDailyBonusNotice(null);
-      setProfileLoading(false);
-      setProfileLoadError('');
-      return undefined;
-    }
+    if (!supabase || !userId || !profileKey) return undefined;
 
     let cancelled = false;
 
     async function loadProfile() {
-      setProfileLoading(true);
-      setProfileLoadError('');
       try {
         const { data, error } = await supabase.rpc('sync_wallet');
         if (cancelled) return;
 
         if (error) {
-          setProfile(null);
-          setProfileLoadError('Could not load your player profile. Please retry.');
+          setProfileState({ ownerId: userId, data: null });
+          setProfileStatus({
+            key: profileKey,
+            error: 'Could not load your player profile. Please retry.',
+          });
           return;
         }
 
         if (data && data.ok === false && data.error === 'account_banned') {
-          setProfile(null);
+          setProfileState({ ownerId: userId, data: null });
           applyServerSnapshot(data);
+          setProfileStatus({ key: profileKey, error: '' });
           return;
         }
 
         if (data && data.ok === false && data.error === 'profile_not_found') {
-          setProfile(null);
-          setBannedInfo(null);
+          setProfileState({ ownerId: userId, data: null });
+          setBannedState({ ownerId: userId, data: null });
+          setProfileStatus({ key: profileKey, error: '' });
           return;
         }
 
         if (data && data.ok === true) {
           applyServerSnapshot(data);
+          setProfileStatus({ key: profileKey, error: '' });
         } else {
-          setProfile(null);
-          setProfileLoadError('Could not load your player profile. Please retry.');
+          setProfileState({ ownerId: userId, data: null });
+          setProfileStatus({
+            key: profileKey,
+            error: 'Could not load your player profile. Please retry.',
+          });
         }
       } catch {
         if (cancelled) return;
-        setProfile(null);
-        setProfileLoadError('Could not load your player profile. Please retry.');
-      } finally {
-        if (!cancelled) setProfileLoading(false);
+        setProfileState({ ownerId: userId, data: null });
+        setProfileStatus({
+          key: profileKey,
+          error: 'Could not load your player profile. Please retry.',
+        });
       }
     }
 
@@ -211,7 +234,7 @@ export function useAuth() {
     return () => {
       cancelled = true;
     };
-  }, [userId, reloadCount, applyServerSnapshot]);
+  }, [userId, profileKey, applyServerSnapshot]);
 
   const signInWithGoogle = useCallback(async () => {
     if (!supabase) {
@@ -238,12 +261,12 @@ export function useAuth() {
       setAuthError('Could not sign out. Please try again.');
       return;
     }
-    setProfile(null);
-    setBannedInfo(null);
+    setProfileState({ ownerId: null, data: null });
+    setBannedState({ ownerId: null, data: null });
+    setClockOffsetState({ ownerId: null, value: 0 });
+    setDailyBonusState({ ownerId: null, data: null });
+    setProfileStatus({ key: null, error: '' });
     setUser(null);
-    setClockOffsetMs(0);
-    setDailyBonusNotice(null);
-    setProfileLoadError('');
   }, []);
 
   const syncCloudWallet = useCallback(async () => {
@@ -328,13 +351,13 @@ export function useAuth() {
         }
 
         applyServerSnapshot(data);
-        setProfileLoadError('');
+        setProfileStatus({ key: profileKey, error: '' });
         return { ok: true, profile: data };
       } catch {
         return { ok: false, error: 'Network error while saving username. Please retry.' };
       }
     },
-    [userId, applyServerSnapshot, syncCloudWallet]
+    [userId, profileKey, applyServerSnapshot, syncCloudWallet]
   );
 
   const startGameSession = useCallback(
@@ -451,7 +474,7 @@ export function useAuth() {
   }, []);
 
   const clearDailyBonusNotice = useCallback(() => {
-    setDailyBonusNotice(null);
+    setDailyBonusState({ ownerId: null, data: null });
   }, []);
 
   return {

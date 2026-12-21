@@ -76,23 +76,28 @@ export default function LudoGame({
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
-  const savedLocalRef = useRef(hasInitialOnline ? null : loadLocalMatch('ludo', propUserId));
-  const hasSavedLocal = !hasInitialOnline && savedLocalRef.current?.phase === 'PLAYING' && Array.isArray(savedLocalRef.current?.players) && savedLocalRef.current.players.length >= 2;
+  const [initialLocal] = useState(() => {
+    if (hasInitialOnline) return null;
+    const saved = loadLocalMatch('ludo', propUserId);
+    return saved?.phase === 'PLAYING' && Array.isArray(saved?.players) && saved.players.length >= 2
+      ? saved
+      : null;
+  });
 
   const [phase, setPhase] = useState(() =>
     hasInitialOnline
       ? initialRoom.status === 'playing'
         ? 'PLAYING'
         : 'ONLINE_LOBBY'
-      : hasSavedLocal
+      : initialLocal
         ? 'PLAYING'
         : 'SETUP'
   ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
   const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : 'local')); // 'local' | 'online'
-  const [playerCount, setPlayerCount] = useState(() => (hasSavedLocal ? (savedLocalRef.current.playerCount || 2) : 2));
+  const [playerCount, setPlayerCount] = useState(() => initialLocal?.playerCount || 2);
   const [configs, setConfigs] = useState(() =>
-    hasSavedLocal && Array.isArray(savedLocalRef.current.configs)
-      ? savedLocalRef.current.configs
+    initialLocal && Array.isArray(initialLocal.configs)
+      ? initialLocal.configs
       : PLAYER_SLOTS.map((slot) => ({
           slotId: slot.id,
           name: slot.defaultName,
@@ -102,24 +107,42 @@ export default function LudoGame({
   );
 
   // Local state
-  const [players, setPlayers] = useState(() => (hasSavedLocal ? savedLocalRef.current.players : []));
-  const [turnIdx, setTurnIdx] = useState(() => (hasSavedLocal && Number.isInteger(savedLocalRef.current.turnIdx) ? savedLocalRef.current.turnIdx : 0));
-  const [dice, setDice] = useState(() => (hasSavedLocal ? (savedLocalRef.current.dice ?? null) : null));
+  const [players, setPlayers] = useState(() => (initialLocal ? initialLocal.players : []));
+  const [turnIdx, setTurnIdx] = useState(() =>
+    initialLocal && Number.isInteger(initialLocal.turnIdx) ? initialLocal.turnIdx : 0
+  );
+  const [dice, setDice] = useState(() => (initialLocal ? (initialLocal.dice ?? null) : null));
   const [rolling, setRolling] = useState(false);
   const [animating, setAnimating] = useState(false);
-  const [movableTokens, setMovableTokens] = useState(() => (hasSavedLocal && Array.isArray(savedLocalRef.current.movableTokens) ? savedLocalRef.current.movableTokens : []));
-  const [eventBanner, setEventBanner] = useState(() => (hasSavedLocal ? (savedLocalRef.current.eventBanner || '') : ''));
+  const [movableTokens, setMovableTokens] = useState(() =>
+    initialLocal && Array.isArray(initialLocal.movableTokens) ? initialLocal.movableTokens : []
+  );
+  const [eventBanner, setEventBanner] = useState(() => initialLocal?.eventBanner || '');
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
   const currentUserId = propUserId ?? fetchedUserId;
   const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
+  const [seenInitialCode, setSeenInitialCode] = useState(() =>
+    hasInitialOnline ? initialRoom.code : null
+  );
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [clockTick, setClockTick] = useState(() => Date.now());
 
+  if (
+    !seenInitialCode &&
+    phase === 'SETUP' &&
+    initialRoom &&
+    (initialRoom.status === 'waiting' || initialRoom.status === 'playing')
+  ) {
+    setSeenInitialCode(initialRoom.code);
+    setOnlineRoom(initialRoom);
+    setMode('online');
+    setPhase(initialRoom.status === 'playing' ? 'PLAYING' : 'ONLINE_LOBBY');
+  }
+
   const timersRef = useRef([]);
-  const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
@@ -130,6 +153,10 @@ export default function LudoGame({
   };
 
   useEffect(() => () => clearTimers(), []);
+
+  useEffect(() => {
+    prevStatusRef.current = onlineRoom?.status ?? null;
+  }, [onlineRoom?.status]);
 
   useEffect(() => {
     if (mode === 'online') return;
@@ -194,14 +221,6 @@ export default function LudoGame({
     }
   }, []);
 
-  useEffect(() => {
-    if (didAutoRejoinRef.current || phase !== 'SETUP') return;
-    if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
-      didAutoRejoinRef.current = true;
-      applyOnlineRoom(initialRoom);
-    }
-  }, [initialRoom, phase, applyOnlineRoom]);
-
   const callLudoServer = useCallback(
     async (payload) => {
       if (!supabase) return { ok: false, error: 'offline' };
@@ -218,17 +237,18 @@ export default function LudoGame({
     [playerCount]
   );
 
+  const onlineRoomCode = onlineRoom?.code ?? null;
+
   // Subscribe to active online room updates (and sync once on connect)
   useEffect(() => {
-    const roomCode = onlineRoom?.code;
-    if (!supabase || !roomCode) return undefined;
+    if (!supabase || !onlineRoomCode) return undefined;
 
     let cancelled = false;
     const syncLatestRoom = async () => {
       const { data } = await supabase
         .from('game_rooms')
         .select('*')
-        .eq('code', roomCode)
+        .eq('code', onlineRoomCode)
         .maybeSingle();
       if (!cancelled && data) {
         applyOnlineRoom(data);
@@ -236,14 +256,14 @@ export default function LudoGame({
     };
 
     const channel = supabase
-      .channel(`ludo-room-${roomCode}`)
+      .channel(`ludo-room-${onlineRoomCode}`)
       .on(
         'postgres_changes',
         {
           event: 'UPDATE',
           schema: 'public',
           table: 'game_rooms',
-          filter: `code=eq.${roomCode}`,
+          filter: `code=eq.${onlineRoomCode}`,
         },
         (payload) => {
           if (payload.new) applyOnlineRoom(payload.new);
@@ -259,7 +279,7 @@ export default function LudoGame({
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [onlineRoom?.code, applyOnlineRoom]);
+  }, [onlineRoomCode, applyOnlineRoom]);
 
   const activeSlots =
     playerCount === 2 ? [0, 2] : playerCount === 3 ? [0, 1, 2] : [0, 1, 2, 3];
@@ -297,20 +317,20 @@ export default function LudoGame({
   }, [isOnline, phase]);
 
   const handleOnlineResign = async () => {
-    if (!isOnline || !onlineRoom?.code || onlineBusy || phase !== 'PLAYING') return;
+    if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
     setOnlineBusy(true);
     setOnlineError('');
-    const res = await callLudoServer({ action: 'resign', code: onlineRoom.code });
+    const res = await callLudoServer({ action: 'resign', code: onlineRoomCode });
     setOnlineBusy(false);
     if (res?.ok) applyOnlineRoom(res.room);
     else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Could not resign.');
   };
 
   const handleClaimTimeout = async () => {
-    if (!isOnline || !onlineRoom?.code || onlineBusy || phase !== 'PLAYING') return;
+    if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
     setOnlineBusy(true);
     setOnlineError('');
-    const res = await callLudoServer({ action: 'claim_timeout', code: onlineRoom.code });
+    const res = await callLudoServer({ action: 'claim_timeout', code: onlineRoomCode });
     setOnlineBusy(false);
     if (res?.ok) applyOnlineRoom(res.room);
     else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Opponent still has time left.');
@@ -394,14 +414,14 @@ export default function LudoGame({
   );
 
   const handleRollDice = useCallback(async () => {
-    if (phase !== 'PLAYING' || !currentPlayer) return;
+    if (phase !== 'PLAYING') return;
 
     if (isOnline) {
-      if (!onlineRoom?.code || !isMyOnlineTurn || activeDice !== null || onlineBusy) return;
+      if (!onlineRoomCode || !isMyOnlineTurn || activeDice !== null || onlineBusy) return;
       setOnlineBusy(true);
       setOnlineError('');
       setRolling(true);
-      const res = await callLudoServer({ action: 'roll', code: onlineRoom.code });
+      const res = await callLudoServer({ action: 'roll', code: onlineRoomCode });
       setRolling(false);
       setOnlineBusy(false);
       if (!res?.ok) {
@@ -417,23 +437,24 @@ export default function LudoGame({
       return;
     }
 
-    if (rolling || animating || dice !== null) return;
+    const localCurrent = players[turnIdx];
+    if (!localCurrent || rolling || animating || dice !== null) return;
     setRolling(true);
     const rolled = Math.floor(Math.random() * 6) + 1;
 
     const id = setTimeout(() => {
       setRolling(false);
       setDice(rolled);
-      const movable = getMovableTokens(currentPlayer.tokens, rolled);
+      const movable = getMovableTokens(localCurrent.tokens, rolled);
 
       if (movable.length === 0) {
-        setEventBanner(`${currentPlayer.name} ROLLED ${rolled} \u2014 NO MOVES`);
+        setEventBanner(`${localCurrent.name} ROLLED ${rolled} \u2014 NO MOVES`);
         const nextId = setTimeout(() => {
           setDice(null);
           setTurnIdx((prev) => (prev + 1) % players.length);
         }, 700);
         timersRef.current.push(nextId);
-      } else if (currentPlayer.isBot) {
+      } else if (localCurrent.isBot) {
         const pick = chooseBestBotToken(players, turnIdx, movable, rolled);
         const botId = setTimeout(() => {
           commitTokenMove(players, turnIdx, pick, rolled);
@@ -446,9 +467,8 @@ export default function LudoGame({
     timersRef.current.push(id);
   }, [
     phase,
-    currentPlayer,
     isOnline,
-    onlineRoom?.code,
+    onlineRoomCode,
     isMyOnlineTurn,
     activeDice,
     onlineBusy,
@@ -463,13 +483,13 @@ export default function LudoGame({
   ]);
 
   const handleOnlineTokenClick = async (tokenIdx) => {
-    if (!isOnline || !onlineRoom?.code || !isMyOnlineTurn || onlineBusy) return;
+    if (!isOnline || !onlineRoomCode || !isMyOnlineTurn || onlineBusy) return;
     if (!onlineMovable.includes(tokenIdx)) return;
     setOnlineBusy(true);
     setOnlineError('');
     const res = await callLudoServer({
       action: 'move',
-      code: onlineRoom.code,
+      code: onlineRoomCode,
       tokenIdx,
     });
     setOnlineBusy(false);

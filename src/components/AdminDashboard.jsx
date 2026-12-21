@@ -70,7 +70,8 @@ export default function AdminDashboard({
   onRoomsChanged,
 }) {
   const [tab, setTab] = useState('users'); // 'users' | 'blocked' | 'settings' | 'rooms'
-  const [loading, setLoading] = useState(true);
+  const [loadingManual, setLoadingManual] = useState(false);
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [dashboard, setDashboard] = useState(null);
@@ -112,6 +113,11 @@ export default function AdminDashboard({
   const [busyRoomCode, setBusyRoomCode] = useState('');
   const [confirmRefundCode, setConfirmRefundCode] = useState('');
 
+  const shouldLoad = Boolean(supabase && lockState === 'ready' && isAdmin);
+  const trimmedSearch = debouncedSearch.trim();
+  const requestKey = `${pageOffset}:${trimmedSearch}`;
+  const loading = shouldLoad && (loadingManual || loadedKey !== requestKey);
+
   useEffect(() => {
     const id = setTimeout(() => {
       setDebouncedSearch(search);
@@ -121,20 +127,18 @@ export default function AdminDashboard({
   }, [search]);
 
   const loadDashboard = useCallback(async (opts = {}) => {
-    if (!supabase || !isAdmin) {
-      setLoading(false);
-      return;
-    }
+    if (!supabase || !isAdmin) return;
     const targetOffset = opts.offset ?? pageOffset;
-    const targetSearch = opts.query ?? debouncedSearch;
+    const targetSearch = String(opts.query ?? trimmedSearch).trim();
+    const targetKey = `${targetOffset}:${targetSearch}`;
 
-    setLoading(true);
+    setLoadingManual(true);
     setError('');
     try {
       const { data, error: qErr } = await supabase.rpc('admin_get_dashboard', {
         p_limit: PAGE_SIZE,
         p_offset: targetOffset,
-        p_search: targetSearch.trim() || null,
+        p_search: targetSearch || null,
       });
       if (qErr || !data?.ok) {
         setError(qErr?.message || 'Could not load admin dashboard.');
@@ -149,17 +153,46 @@ export default function AdminDashboard({
     } catch {
       setError('Network error loading admin dashboard.');
     } finally {
-      setLoading(false);
+      setLoadedKey(targetKey);
+      setLoadingManual(false);
     }
-  }, [isAdmin, pageOffset, debouncedSearch]);
+  }, [isAdmin, pageOffset, trimmedSearch]);
 
   useEffect(() => {
-    if (lockState === 'ready' && isAdmin) {
-      loadDashboard();
-    } else if (lockState !== 'loading') {
-      setLoading(false);
+    if (!shouldLoad) return undefined;
+    let cancelled = false;
+
+    async function runLoad() {
+      try {
+        const { data, error: qErr } = await supabase.rpc('admin_get_dashboard', {
+          p_limit: PAGE_SIZE,
+          p_offset: pageOffset,
+          p_search: trimmedSearch || null,
+        });
+        if (cancelled) return;
+        if (qErr || !data?.ok) {
+          setError(qErr?.message || 'Could not load admin dashboard.');
+          return;
+        }
+        setError('');
+        setDashboard(data);
+        if (data.settings) {
+          setStreakEnabled(Boolean(data.settings.login_streak_enabled));
+          setDailyBonus(String(data.settings.daily_login_bonus ?? 0));
+          setStreakTimezone(data.settings.streak_timezone || 'UTC');
+        }
+      } catch {
+        if (!cancelled) setError('Network error loading admin dashboard.');
+      } finally {
+        if (!cancelled) setLoadedKey(requestKey);
+      }
     }
-  }, [lockState, isAdmin, loadDashboard]);
+
+    runLoad();
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldLoad, pageOffset, trimmedSearch, requestKey]);
 
   useEffect(() => {
     if (!editingUser && !banTarget) return undefined;

@@ -54,12 +54,6 @@ export default function GameShell({
   }, []);
 
   useEffect(() => {
-    if (!entered && lockState === 'ready' && (coins >= game.cost || Boolean(activeRoom))) {
-      setEntered(true);
-    }
-  }, [entered, lockState, coins, game.cost, activeRoom]);
-
-  useEffect(() => {
     if (!entryError) return;
     const id = setTimeout(() => setEntryError(''), 4000);
     return () => clearTimeout(id);
@@ -87,6 +81,7 @@ export default function GameShell({
           return false;
         }
 
+        setEntered(true);
         hasSettledMatchRef.current = false;
         setRewardBanner('');
         setEntryError('');
@@ -114,6 +109,7 @@ export default function GameShell({
         return false;
       }
 
+      setEntered(true);
       hasSettledMatchRef.current = false;
       setRewardBanner('');
       setEntryError('');
@@ -365,6 +361,7 @@ export default function GameShell({
           className="pixel-tab"
           onClick={() => {
             setTicketErrorMsg('');
+            setEntered(false);
             setGameKey((k) => k + 1);
           }}
           style={{ borderColor: '#facc15', color: '#facc15' }}

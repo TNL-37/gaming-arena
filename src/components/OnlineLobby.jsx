@@ -1,6 +1,18 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 
+async function fetchPublicRooms(gameId) {
+  if (!supabase) return { data: [], error: null };
+  return supabase
+    .from('game_rooms')
+    .select('code, host_id, entry_cost, players, status, updated_at, is_public')
+    .eq('game_id', gameId)
+    .eq('status', 'waiting')
+    .eq('is_public', true)
+    .order('updated_at', { ascending: false })
+    .limit(15);
+}
+
 export default function OnlineLobby({
   gameId,
   gameTitle,
@@ -16,22 +28,14 @@ export default function OnlineLobby({
   const [publicRooms, setPublicRooms] = useState([]);
   const [joinCode, setJoinCode] = useState('');
   const [isPublic, setIsPublic] = useState(true);
-  const [loadingList, setLoadingList] = useState(true);
+  const [loadingList, setLoadingList] = useState(Boolean(supabase));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const fetchOpenRooms = useCallback(async () => {
     if (!supabase) return;
     setLoadingList(true);
-    const { data, error: qErr } = await supabase
-      .from('game_rooms')
-      .select('code, host_id, entry_cost, players, status, updated_at, is_public')
-      .eq('game_id', gameId)
-      .eq('status', 'waiting')
-      .eq('is_public', true)
-      .order('updated_at', { ascending: false })
-      .limit(15);
-
+    const { data, error: qErr } = await fetchPublicRooms(gameId);
     if (!qErr) {
       setPublicRooms(data || []);
     }
@@ -39,8 +43,15 @@ export default function OnlineLobby({
   }, [gameId]);
 
   useEffect(() => {
-    fetchOpenRooms();
     if (!supabase) return undefined;
+
+    let cancelled = false;
+
+    fetchPublicRooms(gameId).then(({ data, error: qErr }) => {
+      if (cancelled) return;
+      if (!qErr) setPublicRooms(data || []);
+      setLoadingList(false);
+    });
 
     const channel = supabase
       .channel(`lobby-${gameId}`)
@@ -53,15 +64,18 @@ export default function OnlineLobby({
           filter: `game_id=eq.${gameId}`,
         },
         () => {
-          fetchOpenRooms();
+          fetchPublicRooms(gameId).then(({ data, error: qErr }) => {
+            if (!cancelled && !qErr) setPublicRooms(data || []);
+          });
         }
       )
       .subscribe();
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [gameId, fetchOpenRooms]);
+  }, [gameId]);
 
   const handleCreate = async () => {
     if (busy) return;

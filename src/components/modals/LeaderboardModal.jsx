@@ -10,10 +10,14 @@ function extractUsername(row) {
 
 export default function LeaderboardModal({ currentUserId, onClose }) {
   const [tab, setTab] = useState('overall');
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(Boolean(isSupabaseConfigured));
-  const [error, setError] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
+  const [result, setResult] = useState({ key: null, rows: [], error: '' });
+
+  const isConfigured = Boolean(isSupabaseConfigured && supabase);
+  const requestKey = `${tab}:${refreshTick}`;
+  const loading = isConfigured && result.key !== requestKey;
+  const rows = isConfigured && result.key === requestKey ? result.rows : [];
+  const error = isConfigured && result.key === requestKey ? result.error : '';
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -24,17 +28,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
   }, [onClose]);
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setLoading(false);
-      setRows([]);
-      return undefined;
-    }
+    if (!isConfigured) return undefined;
 
     let cancelled = false;
 
     async function load() {
-      setLoading(true);
-      setError('');
       try {
         if (tab === 'overall') {
           const { data, error: qErr } = await supabase
@@ -45,7 +43,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
 
           if (cancelled) return;
           if (qErr) {
-            setError('Could not load leaderboard. Please retry.');
+            setResult({
+              key: requestKey,
+              rows: [],
+              error: 'Could not load leaderboard. Please retry.',
+            });
             return;
           }
 
@@ -67,7 +69,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
             .sort((a, b) => b.trophies - a.trophies || b.wins - a.wins)
             .slice(0, 25);
 
-          setRows(ranked);
+          setResult({ key: requestKey, rows: ranked, error: '' });
         } else {
           const { data, error: qErr } = await supabase
             .from('leaderboard_scores')
@@ -79,7 +81,11 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
 
           if (cancelled) return;
           if (qErr) {
-            setError('Could not load leaderboard. Please retry.');
+            setResult({
+              key: requestKey,
+              rows: [],
+              error: 'Could not load leaderboard. Please retry.',
+            });
             return;
           }
 
@@ -92,12 +98,16 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
             }))
             .filter((r) => r.trophies > 0 || r.wins > 0);
 
-          setRows(ranked);
+          setResult({ key: requestKey, rows: ranked, error: '' });
         }
       } catch {
-        if (!cancelled) setError('Network error loading leaderboard.');
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setResult({
+            key: requestKey,
+            rows: [],
+            error: 'Network error loading leaderboard.',
+          });
+        }
       }
     }
 
@@ -105,7 +115,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
     return () => {
       cancelled = true;
     };
-  }, [tab, refreshTick]);
+  }, [isConfigured, tab, refreshTick, requestKey]);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -152,7 +162,7 @@ export default function LeaderboardModal({ currentUserId, onClose }) {
           ))}
         </div>
 
-        {!isSupabaseConfigured ? (
+        {!isConfigured ? (
           <p style={{ color: '#cbd5e1', fontSize: '20px', textAlign: 'center', padding: '18px 0' }}>
             Online leaderboards are unavailable in offline mode.
           </p>

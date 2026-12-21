@@ -19,12 +19,38 @@ import GameShell from './pages/GameShell';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
+async function fetchActiveRoomsForUser(userId) {
+  if (!supabase || !userId) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('game_rooms')
+      .select('*')
+      .in('status', ['waiting', 'playing'])
+      .contains('players', [{ id: userId }])
+      .order('updated_at', { ascending: false })
+      .limit(50);
+
+    if (error || !Array.isArray(data)) return null;
+
+    const byGame = {};
+    for (const room of data) {
+      const existing = byGame[room.game_id];
+      if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
+        byGame[room.game_id] = room;
+      }
+    }
+    return byGame;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [showCoinsGuide, setShowCoinsGuide] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [activeRooms, setActiveRooms] = useState({});
-  const [activeRoomsLoaded, setActiveRoomsLoaded] = useState(false);
+  const [roomsByOwner, setRoomsByOwner] = useState({ ownerId: null, rooms: {} });
   const lastRefillSyncRef = useRef(0);
 
   const localWallet = useCoinWallet();
@@ -57,66 +83,52 @@ export default function App() {
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [newUserBonusNotice, setNewUserBonusNotice] = useState(null);
   const isCloudMode = Boolean(cloudConfigured && user && profile);
+  const userId = user?.id ?? null;
+
+  const activeRooms =
+    isCloudMode && roomsByOwner.ownerId === userId ? roomsByOwner.rooms : {};
+  const activeRoomsLoaded =
+    !cloudConfigured || (isCloudMode && roomsByOwner.ownerId === userId);
 
   const refreshActiveRooms = useCallback(async () => {
-    if (!supabase || !isCloudMode || !user?.id) {
-      setActiveRooms({});
-      setActiveRoomsLoaded(true);
-      return;
-    }
+    if (!supabase || !isCloudMode || !userId) return;
+    const byGame = await fetchActiveRoomsForUser(userId);
+    setRoomsByOwner((prev) => ({
+      ownerId: userId,
+      rooms: byGame ?? (prev.ownerId === userId ? prev.rooms : {}),
+    }));
+  }, [isCloudMode, userId]);
 
-    try {
-      const { data, error } = await supabase
-        .from('game_rooms')
-        .select('*')
-        .in('status', ['waiting', 'playing'])
-        .contains('players', [{ id: user.id }])
-        .order('updated_at', { ascending: false })
-        .limit(50);
-
-      if (!error && Array.isArray(data)) {
-        const byGame = {};
-        for (const room of data) {
-          const existing = byGame[room.game_id];
-          if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
-            byGame[room.game_id] = room;
-          }
+  const handleActiveRoomChange = useCallback(
+    (gameId, room) => {
+      setRoomsByOwner((prev) => {
+        const base = prev.ownerId === userId ? prev.rooms : {};
+        const next = { ...base };
+        if (room && (room.status === 'waiting' || room.status === 'playing')) {
+          next[gameId] = room;
+        } else {
+          delete next[gameId];
         }
-        setActiveRooms(byGame);
-      }
-    } catch {
-      // Keep existing state on transient network failure
-    } finally {
-      setActiveRoomsLoaded(true);
-    }
-  }, [isCloudMode, user?.id]);
-
-  const handleActiveRoomChange = useCallback((gameId, room) => {
-    setActiveRooms((prev) => {
-      const next = { ...prev };
-      if (room && (room.status === 'waiting' || room.status === 'playing')) {
-        next[gameId] = room;
-      } else {
-        delete next[gameId];
-      }
-      return next;
-    });
-  }, []);
+        return { ownerId: userId, rooms: next };
+      });
+    },
+    [userId]
+  );
 
   useEffect(() => {
-    if (!cloudConfigured) {
-      setActiveRooms({});
-      setActiveRoomsLoaded(true);
-      return;
-    }
-    if (!isCloudMode || !user?.id) {
-      setActiveRooms({});
-      setActiveRoomsLoaded(false);
-      return;
-    }
-    setActiveRoomsLoaded(false);
-    refreshActiveRooms();
-  }, [cloudConfigured, isCloudMode, user?.id, refreshActiveRooms]);
+    if (!supabase || !isCloudMode || !userId) return undefined;
+    let cancelled = false;
+    fetchActiveRoomsForUser(userId).then((byGame) => {
+      if (cancelled) return;
+      setRoomsByOwner((prev) => ({
+        ownerId: userId,
+        rooms: byGame ?? (prev.ownerId === userId ? prev.rooms : {}),
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloudMode, userId]);
 
   useEffect(() => {
     if (!isCloudMode) return undefined;
@@ -446,7 +458,7 @@ export default function App() {
 
       {showLeaderboard && (
         <LeaderboardModal
-          currentUserId={user?.id ?? null}
+          currentUserId={userId}
           onClose={() => setShowLeaderboard(false)}
         />
       )}
@@ -509,7 +521,7 @@ export default function App() {
                 game={game}
                 coins={coins}
                 isCloudMode={isCloudMode}
-                currentUserId={user?.id ?? null}
+                currentUserId={userId}
                 activeRoom={activeRooms[game.id] || null}
                 activeRoomsLoaded={activeRoomsLoaded}
                 onActiveRoomChange={handleActiveRoomChange}

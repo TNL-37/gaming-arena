@@ -38,42 +38,68 @@ export default function ChessGame({
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
-  const savedLocalRef = useRef(hasInitialOnline ? null : loadLocalMatch('chess', propUserId));
-  const hasSavedLocal = !hasInitialOnline && savedLocalRef.current?.phase === 'PLAYING';
+  const [initialLocal] = useState(() => {
+    if (hasInitialOnline) return null;
+    const saved = loadLocalMatch('chess', propUserId);
+    return saved?.phase === 'PLAYING' ? saved : null;
+  });
 
   const [phase, setPhase] = useState(() =>
     hasInitialOnline
       ? initialRoom.status === 'playing'
         ? 'PLAYING'
         : 'ONLINE_LOBBY'
-      : hasSavedLocal
+      : initialLocal
         ? 'PLAYING'
         : 'SETUP'
   ); // SETUP | ONLINE_LOBBY | PLAYING | OVER
-  const [mode, setMode] = useState(() => (hasInitialOnline ? 'online' : (hasSavedLocal ? (savedLocalRef.current.mode || 'bot') : 'bot'))); // 'bot' | 'pvp' | 'online'
-  const [difficulty, setDifficulty] = useState(() => (hasSavedLocal ? (savedLocalRef.current.difficulty || 'medium') : 'medium'));
-  const [playerColor, setPlayerColor] = useState(() => (hasSavedLocal ? (savedLocalRef.current.playerColor || 'w') : 'w'));
+  const [mode, setMode] = useState(() =>
+    hasInitialOnline ? 'online' : (initialLocal?.mode || 'bot')
+  ); // 'bot' | 'pvp' | 'online'
+  const [difficulty, setDifficulty] = useState(() => initialLocal?.difficulty || 'medium');
+  const [playerColor, setPlayerColor] = useState(() => initialLocal?.playerColor || 'w');
 
   // Local / bot state
-  const [fen, setFen] = useState(() => (hasSavedLocal && savedLocalRef.current.fen ? savedLocalRef.current.fen : new Chess().fen()));
+  const [fen, setFen] = useState(() =>
+    initialLocal?.fen ? initialLocal.fen : new Chess().fen()
+  );
   const [selectedSq, setSelectedSq] = useState(null);
-  const [lastMove, setLastMove] = useState(() => (hasSavedLocal ? (savedLocalRef.current.lastMove || null) : null));
-  const [history, setHistory] = useState(() => (hasSavedLocal && Array.isArray(savedLocalRef.current.history) ? savedLocalRef.current.history : []));
-  const [botThinking, setBotThinking] = useState(false);
+  const [lastMove, setLastMove] = useState(() => initialLocal?.lastMove || null);
+  const [history, setHistory] = useState(() =>
+    initialLocal && Array.isArray(initialLocal.history) ? initialLocal.history : []
+  );
   const [result, setResult] = useState(null);
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
   const currentUserId = propUserId ?? fetchedUserId;
   const [onlineRoom, setOnlineRoom] = useState(() => (hasInitialOnline ? initialRoom : null));
+  const [seenInitialCode, setSeenInitialCode] = useState(() =>
+    hasInitialOnline ? initialRoom.code : null
+  );
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState('');
   const [clockTick, setClockTick] = useState(() => Date.now());
 
-  const didAutoRejoinRef = useRef(Boolean(hasInitialOnline));
+  if (
+    !seenInitialCode &&
+    phase === 'SETUP' &&
+    initialRoom &&
+    (initialRoom.status === 'waiting' || initialRoom.status === 'playing')
+  ) {
+    setSeenInitialCode(initialRoom.code);
+    setOnlineRoom(initialRoom);
+    setMode('online');
+    setPhase(initialRoom.status === 'playing' ? 'PLAYING' : 'ONLINE_LOBBY');
+  }
+
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
+
+  useEffect(() => {
+    prevStatusRef.current = onlineRoom?.status ?? null;
+  }, [onlineRoom?.status]);
 
   useEffect(() => {
     onActiveRoomChangeRef.current = onActiveRoomChange;
@@ -129,14 +155,6 @@ export default function ChessGame({
     }
   }, []);
 
-  useEffect(() => {
-    if (didAutoRejoinRef.current || phase !== 'SETUP') return;
-    if (initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing')) {
-      didAutoRejoinRef.current = true;
-      applyOnlineRoom(initialRoom);
-    }
-  }, [initialRoom, phase, applyOnlineRoom]);
-
   const callChessServer = useCallback(async (payload) => {
     if (!supabase) return { ok: false, error: 'offline' };
     const { data, error } = await supabase.functions.invoke('chess-server', {
@@ -146,17 +164,18 @@ export default function ChessGame({
     return data || { ok: false, error: 'empty_response' };
   }, []);
 
+  const onlineRoomCode = onlineRoom?.code ?? null;
+
   // Subscribe to active online room updates (and sync once on connect)
   useEffect(() => {
-    const roomCode = onlineRoom?.code;
-    if (!supabase || !roomCode) return undefined;
+    if (!supabase || !onlineRoomCode) return undefined;
 
     let cancelled = false;
     const syncLatestRoom = async () => {
       const { data } = await supabase
         .from('game_rooms')
         .select('*')
-        .eq('code', roomCode)
+        .eq('code', onlineRoomCode)
         .maybeSingle();
       if (!cancelled && data) {
         applyOnlineRoom(data);
@@ -164,14 +183,14 @@ export default function ChessGame({
     };
 
     const channel = supabase
-      .channel(`chess-room-${roomCode}`)
+      .channel(`chess-room-${onlineRoomCode}`)
       .on(
         'postgres_changes',
         {
           event: 'UPDATE',
           schema: 'public',
           table: 'game_rooms',
-          filter: `code=eq.${roomCode}`,
+          filter: `code=eq.${onlineRoomCode}`,
         },
         (payload) => {
           if (payload.new) applyOnlineRoom(payload.new);
@@ -187,7 +206,7 @@ export default function ChessGame({
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [onlineRoom?.code, applyOnlineRoom]);
+  }, [onlineRoomCode, applyOnlineRoom]);
 
   // Turn countdown tick for online games
   useEffect(() => {
@@ -212,6 +231,7 @@ export default function ChessGame({
   const chess = useMemo(() => new Chess(activeFen), [activeFen]);
   const turn = chess.turn();
   const isBotTurn = mode === 'bot' && turn !== playerColor;
+  const botThinking = phase === 'PLAYING' && mode === 'bot' && isBotTurn;
   const isMyOnlineTurn = isOnline && myOnlineSeat?.color === turn;
 
   const turnElapsedSec =
@@ -240,7 +260,6 @@ export default function ChessGame({
     setSelectedSq(null);
     setLastMove(null);
     setHistory([]);
-    setBotThinking(false);
     setResult(null);
     setPhase('PLAYING');
   };
@@ -264,13 +283,13 @@ export default function ChessGame({
   const executeMove = useCallback(
     async (from, to) => {
       if (isOnline) {
-        if (!onlineRoom?.code || onlineBusy) return false;
+        if (!onlineRoomCode || onlineBusy) return false;
         setOnlineBusy(true);
         setOnlineError('');
         setSelectedSq(null);
         const res = await callChessServer({
           action: 'move',
-          code: onlineRoom.code,
+          code: onlineRoomCode,
           from,
           to,
           promotion: 'q',
@@ -300,15 +319,13 @@ export default function ChessGame({
       finishIfOver(next);
       return true;
     },
-    [isOnline, onlineRoom?.code, onlineBusy, callChessServer, applyOnlineRoom, fen, finishIfOver]
+    [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, fen, finishIfOver]
   );
 
   useEffect(() => {
-    if (phase !== 'PLAYING' || mode !== 'bot' || !isBotTurn) return;
-    setBotThinking(true);
+    if (phase !== 'PLAYING' || mode !== 'bot' || !isBotTurn) return undefined;
     const timer = setTimeout(() => {
       const best = chooseBestChessMove(fen, difficulty);
-      setBotThinking(false);
       if (best) {
         executeMove(best.from, best.to);
       }
@@ -350,9 +367,9 @@ export default function ChessGame({
   const handleResign = async () => {
     if (phase !== 'PLAYING') return;
     if (isOnline) {
-      if (!onlineRoom?.code || onlineBusy) return;
+      if (!onlineRoomCode || onlineBusy) return;
       setOnlineBusy(true);
-      const res = await callChessServer({ action: 'resign', code: onlineRoom.code });
+      const res = await callChessServer({ action: 'resign', code: onlineRoomCode });
       setOnlineBusy(false);
       if (res?.ok) {
         applyOnlineRoom(res.room);
@@ -378,9 +395,9 @@ export default function ChessGame({
   };
 
   const handleClaimTimeout = async () => {
-    if (!isOnline || !onlineRoom?.code || onlineBusy) return;
+    if (!isOnline || !onlineRoomCode || onlineBusy) return;
     setOnlineBusy(true);
-    const res = await callChessServer({ action: 'claim_timeout', code: onlineRoom.code });
+    const res = await callChessServer({ action: 'claim_timeout', code: onlineRoomCode });
     setOnlineBusy(false);
     if (res?.ok) {
       applyOnlineRoom(res.room);

@@ -94,7 +94,6 @@ export default function ResultModal({
           boxShadow: `0 12px 0 rgba(0,0,0,0.7), 0 0 28px ${borderColor}55`,
           maxWidth: '460px',
           width: '100%',
-          maxHeight: '90vh',
           maxHeight: '90dvh',
           overflowY: 'auto',
           padding: 'clamp(22px, 4vw, 32px) clamp(14px, 3vw, 24px) clamp(18px, 4vw, 26px)',
