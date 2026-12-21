@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, S
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
-import { isSoundMuted, toggleSoundMute, subscribeSoundMute, playSound, unlockAudio } from './soundEngine';
+import { isSoundMuted, setSoundMuted, getMusicVolume, setMusicVolume, getSfxVolume, setSfxVolume, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
 import { supabase } from './supabaseClient';
 import {
   MAX_COINS,
@@ -82,7 +82,36 @@ export default function App() {
   } = useAuth();
 
   const [showRenameModal, setShowRenameModal] = useState(false);
-  const muted = useSyncExternalStore(subscribeSoundMute, isSoundMuted, () => false);
+  const [showAudioMenu, setShowAudioMenu] = useState(false);
+  const audioMenuRef = useRef(null);
+  const audioState = useSyncExternalStore(
+    subscribeSoundState,
+    () => ({
+      muted: isSoundMuted(),
+      musicVolume: getMusicVolume(),
+      sfxVolume: getSfxVolume(),
+    }),
+    () => ({ muted: false, musicVolume: 35, sfxVolume: 80 })
+  );
+  const { muted, musicVolume, sfxVolume } = audioState;
+
+  useEffect(() => {
+    if (!showAudioMenu) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowAudioMenu(false);
+    };
+    const onPointerDown = (e) => {
+      if (audioMenuRef.current && !audioMenuRef.current.contains(e.target)) {
+        setShowAudioMenu(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [showAudioMenu]);
   const [newUserBonusNotice, setNewUserBonusNotice] = useState(null);
   const isCloudMode = Boolean(cloudConfigured && user && profile);
   const userId = user?.id ?? null;
@@ -384,56 +413,144 @@ export default function App() {
           )}
         </div>
         <div className="topbar-right">
-          <button
-            type="button"
-            data-sound-custom="true"
-            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            aria-pressed={muted}
-            title={muted ? 'Unmute' : 'Mute'}
-            onClick={() => {
-              const nextMuted = toggleSoundMute();
-              if (!nextMuted) playSound('coin');
-            }}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              padding: '4px',
-              width: '28px',
-              height: '28px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: muted ? '#64748b' : '#22d3ee',
-              cursor: 'pointer',
-              flexShrink: 0,
-              lineHeight: 0,
-            }}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          <div ref={audioMenuRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+            <button
+              type="button"
+              data-sound-custom="true"
+              aria-label="Audio settings"
+              aria-expanded={showAudioMenu}
+              title="Audio settings"
+              onClick={() => {
+                unlockAudio();
+                setShowAudioMenu((prev) => !prev);
+              }}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                padding: '4px',
+                width: '28px',
+                height: '28px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: muted ? '#64748b' : '#22d3ee',
+                cursor: 'pointer',
+                flexShrink: 0,
+                lineHeight: 0,
+              }}
             >
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
-              {muted ? (
-                <>
-                  <line x1="22" y1="9" x2="16" y2="15" />
-                  <line x1="16" y1="9" x2="22" y2="15" />
-                </>
-              ) : (
-                <>
-                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                </>
-              )}
-            </svg>
-          </button>
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" />
+                {muted ? (
+                  <>
+                    <line x1="22" y1="9" x2="16" y2="15" />
+                    <line x1="16" y1="9" x2="22" y2="15" />
+                  </>
+                ) : (
+                  <>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                  </>
+                )}
+              </svg>
+            </button>
+
+            {showAudioMenu && (
+              <div
+                role="dialog"
+                aria-label="Music and Sound Effects volume"
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 8px)',
+                  right: 0,
+                  width: '250px',
+                  background: '#0b1021',
+                  border: '3px solid #22d3ee',
+                  boxShadow: '0 8px 0 rgba(0,0,0,0.65)',
+                  padding: '12px',
+                  zIndex: 2000,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label
+                      htmlFor="music-volume-slider"
+                      style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#facc15' }}
+                    >
+                      MUSIC
+                    </label>
+                    <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#e2e8f0' }}>
+                      {muted ? '0%' : `${musicVolume}%`}
+                    </span>
+                  </div>
+                  <input
+                    id="music-volume-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={muted ? 0 : musicVolume}
+                    onChange={(e) => setMusicVolume(Number(e.target.value))}
+                    style={{ width: '100%', accentColor: '#facc15', cursor: 'pointer' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label
+                      htmlFor="sfx-volume-slider"
+                      style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#22d3ee' }}
+                    >
+                      SOUND EFFECTS
+                    </label>
+                    <span style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#e2e8f0' }}>
+                      {muted ? '0%' : `${sfxVolume}%`}
+                    </span>
+                  </div>
+                  <input
+                    id="sfx-volume-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={muted ? 0 : sfxVolume}
+                    onChange={(e) => {
+                      const next = setSfxVolume(Number(e.target.value));
+                      if (next > 0) playSound('click');
+                    }}
+                    style={{ width: '100%', accentColor: '#22d3ee', cursor: 'pointer' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                  <button
+                    type="button"
+                    data-sound-custom="true"
+                    className="pixel-tab pixel-tab-sm"
+                    style={{ flex: 1, borderColor: muted ? '#22c55e' : '#f43f5e', color: muted ? '#22c55e' : '#fecdd3' }}
+                    onClick={() => {
+                      const nextMuted = !muted;
+                      setSoundMuted(nextMuted);
+                      if (!nextMuted) playSound('coin');
+                    }}
+                  >
+                    {muted ? 'UNMUTE ALL' : 'MUTE ALL'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
           {renderTopbarRight()}
         </div>
       </nav>
