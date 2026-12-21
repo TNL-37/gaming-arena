@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { GAMES } from '../data/games';
 import { playSound } from '../soundEngine';
 import FeedbackModal from '../components/modals/FeedbackModal';
+import FriendsModal from '../components/modals/FriendsModal';
+import { useSocial } from '../useFriendsAndPresence';
 
 export default function HomeHub({
   coins,
@@ -18,6 +20,9 @@ export default function HomeHub({
 }) {
   const [filter, setFilter] = useState('all');
   const [showFeedback, setShowFeedback] = useState(false);
+  const [showFriends, setShowFriends] = useState(false);
+  const social = useSocial();
+  const pendingFriendCount = social?.pendingRequestCount || 0;
   const navigate = useNavigate();
   const signInTimerRef = useRef(null);
 
@@ -67,6 +72,9 @@ export default function HomeHub({
           width: '100%',
           display: 'flex',
           justifyContent: 'flex-end',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
           marginBottom: '6px',
         }}
       >
@@ -77,6 +85,17 @@ export default function HomeHub({
           onClick={() => setShowFeedback(true)}
         >
           {'\u{1F4E9}'} FEEDBACK
+        </button>
+        <button
+          type="button"
+          className="pixel-tab pixel-tab-sm"
+          style={{
+            borderColor: pendingFriendCount > 0 ? '#facc15' : '#22c55e',
+            color: pendingFriendCount > 0 ? '#facc15' : '#86efac',
+          }}
+          onClick={() => setShowFriends(true)}
+        >
+          {'\u{1F465}'} FRIENDS{pendingFriendCount > 0 ? ` (${pendingFriendCount})` : ''}
         </button>
       </div>
       <header className="hero-banner">
@@ -293,6 +312,14 @@ export default function HomeHub({
           lockState={lockState}
           onSignIn={onSignIn}
           onClose={() => setShowFeedback(false)}
+        />
+      )}
+      {showFriends && (
+        <FriendsModal
+          lockState={lockState}
+          onSignIn={onSignIn}
+          social={social}
+          onClose={() => setShowFriends(false)}
         />
       )}
     </main>

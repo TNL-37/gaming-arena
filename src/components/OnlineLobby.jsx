@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
+import { useSocial, getFriendPresence } from '../useFriendsAndPresence';
 
 async function fetchPublicRooms(gameId) {
   if (!supabase) return { data: [], error: null };
@@ -39,6 +40,53 @@ export default function OnlineLobby({
   const [loadingList, setLoadingList] = useState(Boolean(supabase));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [inviteState, setInviteState] = useState({ code: null, ids: [] });
+  const [inviteBusyId, setInviteBusyId] = useState(null);
+  const [inviteNotice, setInviteNotice] = useState('');
+  const social = useSocial();
+  const waitingCode = activeRoom?.status === 'waiting' ? activeRoom.code : null;
+  const getRoomInvitedIds = social?.getRoomInvitedIds;
+
+  useEffect(() => {
+    if (!waitingCode || !getRoomInvitedIds) return undefined;
+    let cancelled = false;
+    getRoomInvitedIds(waitingCode).then((ids) => {
+      if (!cancelled) {
+        setInviteState({ code: waitingCode, ids: Array.isArray(ids) ? ids : [] });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [waitingCode, getRoomInvitedIds]);
+
+  const handleInviteFriend = async (friend) => {
+    if (!waitingCode || !social?.sendRoomInvite || inviteBusyId) return;
+    setInviteBusyId(friend.id);
+    setInviteNotice('');
+    const res = await social.sendRoomInvite(waitingCode, friend.id);
+    setInviteBusyId(null);
+    if (!res?.ok) {
+      const map = {
+        already_invited: `Already invited @${friend.username}.`,
+        already_in_room: `@${friend.username} is already in this room.`,
+        room_unavailable: 'Room is no longer waiting for players.',
+        rate_limited: 'Too many invites sent. Wait a moment.',
+        not_friends: 'You can only invite accepted friends.',
+        player_unavailable: 'That player is unavailable.',
+      };
+      setInviteNotice(map[res?.error] || 'Could not send invite.');
+      return;
+    }
+    setInviteState((prev) => {
+      const base = prev.code === waitingCode ? prev.ids : [];
+      return {
+        code: waitingCode,
+        ids: base.includes(friend.id) ? base : [...base, friend.id],
+      };
+    });
+    setInviteNotice(`Invite sent to @${friend.username}!`);
+  };
 
   const fetchOpenRooms = useCallback(async () => {
     if (!supabase) return;
@@ -239,6 +287,111 @@ export default function OnlineLobby({
             {busy ? 'CANCELLING...' : 'CANCEL ROOM'}
           </button>
         </div>
+        {social && (
+          <div
+            style={{
+              width: '100%',
+              background: '#131b36',
+              border: '2px solid #263566',
+              padding: '12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#22d3ee' }}>
+              {'\u{1F465}'} INVITE FRIENDS ({activeRoom.is_public === false ? 'PRIVATE' : 'PUBLIC'})
+            </div>
+            {(() => {
+              const friends = social.friends || [];
+              const statuses = social.friendStatuses || {};
+              const invitedIds = inviteState.code === waitingCode ? inviteState.ids : [];
+              const roomPlayerIds = new Set(
+                Array.isArray(activeRoom.players) ? activeRoom.players.map((p) => p?.id) : []
+              );
+              if (friends.length === 0) {
+                return (
+                  <div style={{ color: '#94a3b8', fontSize: '15px', lineHeight: 1.35 }}>
+                    Add friends from the Arena home page to invite them directly.
+                  </div>
+                );
+              }
+              const rank = { in_game: 0, online: 1, offline: 2 };
+              const sorted = [...friends].sort((a, b) => {
+                const ra = rank[getFriendPresence(statuses, a.id).status] ?? 2;
+                const rb = rank[getFriendPresence(statuses, b.id).status] ?? 2;
+                if (ra !== rb) return ra - rb;
+                return String(a.username || '').localeCompare(String(b.username || ''));
+              });
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '190px', overflowY: 'auto' }}>
+                  {sorted.map((f) => {
+                    const pres = getFriendPresence(statuses, f.id);
+                    const isInvited = invitedIds.includes(f.id);
+                    const isInRoom = roomPlayerIds.has(f.id);
+                    const badgeColor =
+                      pres.status === 'in_game'
+                        ? '#fef08a'
+                        : pres.status === 'online'
+                          ? '#86efac'
+                          : '#94a3b8';
+                    const badgeText =
+                      pres.status === 'in_game'
+                        ? `\u25CF IN GAME${pres.gameTitle ? ` \u2022 ${pres.gameTitle}` : ''}`
+                        : pres.status === 'online'
+                          ? '\u25CF ONLINE'
+                          : '\u25CB OFFLINE';
+                    return (
+                      <div
+                        key={f.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                          background: '#0b1021',
+                          border: '2px solid #263566',
+                          padding: '7px 10px',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '9px', color: '#f8fafc', overflowWrap: 'anywhere' }}>
+                            @{f.username}
+                          </div>
+                          <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '7px', color: badgeColor, marginTop: '3px' }}>
+                            {badgeText}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="pixel-tab pixel-tab-sm"
+                          disabled={isInRoom || isInvited || inviteBusyId === f.id}
+                          style={{
+                            borderColor: isInRoom ? '#64748b' : isInvited ? '#22c55e' : accentColor,
+                            color: isInRoom ? '#94a3b8' : isInvited ? '#86efac' : accentColor,
+                          }}
+                          onClick={() => handleInviteFriend(f)}
+                        >
+                          {isInRoom
+                            ? 'IN ROOM'
+                            : isInvited
+                              ? 'INVITED'
+                              : inviteBusyId === f.id
+                                ? '...'
+                                : 'INVITE'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+            {inviteNotice && (
+              <div style={{ color: '#bae6fd', fontSize: '14px' }}>{inviteNotice}</div>
+            )}
+          </div>
+        )}
         {error && (
           <div style={{ color: '#fecdd3', fontSize: '17px' }}>{error}</div>
         )}

@@ -650,6 +650,12 @@ const SFX = {
     [329.63, 392.0].forEach((f) => playTone(c, { freq: f, type: 'triangle', duration: 0.2, delay: 0.2, gain: 0.055, cutoff: 1100 }));
     [261.63, 392.0, 523.25].forEach((f) => playTone(c, { freq: f, type: 'triangle', duration: 0.48, delay: 0.42, gain: 0.05, cutoff: 1050 }));
   },
+  // Warm two-note arcade notification chime for room invites
+  invite: (c) => {
+    playTone(c, { freq: 659.25, type: 'triangle', duration: 0.11, gain: 0.075, cutoff: 1800 });
+    playTone(c, { freq: 987.77, type: 'triangle', duration: 0.24, delay: 0.09, gain: 0.08, cutoff: 2200 });
+    playTone(c, { freq: 1318.51, type: 'sine', duration: 0.22, delay: 0.11, gain: 0.03 });
+  },
 };
 
 export function playSound(name) {

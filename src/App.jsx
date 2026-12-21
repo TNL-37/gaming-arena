@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
 import { setSoundMuted, setMusicVolume, setSfxVolume, getSoundSnapshot, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
@@ -17,6 +17,8 @@ import HowCoinsModal from './components/modals/HowCoinsModal';
 import LeaderboardModal from './components/modals/LeaderboardModal';
 import HomeHub from './pages/HomeHub';
 import GameShell from './pages/GameShell';
+import RoomInvitePopup from './components/RoomInvitePopup';
+import { SocialContext, useFriendsAndPresence } from './useFriendsAndPresence';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
@@ -50,9 +52,151 @@ async function fetchActiveRoomsForUser(userId) {
 const SERVER_AUDIO_SNAPSHOT = Object.freeze({ muted: false, musicVolume: 35, sfxVolume: 80 });
 const getServerAudioSnapshot = () => SERVER_AUDIO_SNAPSHOT;
 
+const INVITE_FN_MAP = {
+  chess: 'chess-server',
+  'dots-and-boxes': 'dots-server',
+  ludo: 'ludo-server',
+};
+
+const INVITE_ERR_MAP = {
+  account_banned: 'Your account has been suspended.',
+  room_not_found: 'That room no longer exists.',
+  room_unavailable: 'That room is no longer waiting for players.',
+  room_full: 'That room is already full.',
+  cannot_join_own_room: 'You cannot join your own room.',
+  insufficient_coins: 'Not enough coins to join this room.',
+  host_insufficient_coins: 'The host no longer has enough coins.',
+};
+
+function SocialShell({
+  userId,
+  enabled,
+  onRoomChange,
+  onSyncWallet,
+  onSameGameInviteJoined,
+  children,
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [errorState, setErrorState] = useState({ id: null, message: '' });
+  const lastSoundedIdRef = useRef(null);
+
+  const slug = location.pathname.replace(/^\/+|\/+$/g, '');
+  const currentGameId = GAMES.some((g) => g.id === slug) ? slug : null;
+  const isInGame = Boolean(currentGameId);
+
+  const social = useFriendsAndPresence({
+    userId,
+    enabled,
+    currentGameId,
+  });
+
+  const { acceptRoomInviteRecord, declineRoomInvite, dismissInviteLocally } = social;
+  const activeInviteId = social.activeInvite?.id ?? null;
+
+  useEffect(() => {
+    if (activeInviteId && activeInviteId !== lastSoundedIdRef.current) {
+      lastSoundedIdRef.current = activeInviteId;
+      playSound('invite');
+    }
+  }, [activeInviteId]);
+
+  const handleAccept = useCallback(
+    async (invite) => {
+      if (busy || !supabase || !invite) return;
+      const fnName = INVITE_FN_MAP[invite.game_id];
+      if (!fnName) {
+        setErrorState({ id: invite.id, message: 'Unsupported game invite.' });
+        return;
+      }
+      setBusy(true);
+      setErrorState({ id: null, message: '' });
+      try {
+        const { data, error: invokeErr } = await supabase.functions.invoke(fnName, {
+          body: { action: 'join', code: invite.room_code },
+        });
+        if (invokeErr || !data?.ok) {
+          let errCode = data?.error || '';
+          if (!errCode && invokeErr?.context?.json) {
+            try {
+              const body = await invokeErr.context.json();
+              errCode = body?.error || '';
+            } catch {
+              errCode = '';
+            }
+          }
+          if (errCode === 'account_banned') onSyncWallet?.();
+          setErrorState({
+            id: invite.id,
+            message: INVITE_ERR_MAP[errCode] || 'Could not join that room.',
+          });
+          setBusy(false);
+          return;
+        }
+
+        if (data.room) {
+          onRoomChange?.(invite.game_id, data.room);
+        }
+        onSyncWallet?.();
+        acceptRoomInviteRecord(invite.id);
+        if (currentGameId === invite.game_id) {
+          onSameGameInviteJoined?.();
+        }
+        navigate(`/${invite.game_id}`);
+      } catch {
+        setErrorState({ id: invite.id, message: 'Network error joining room.' });
+      }
+      setBusy(false);
+    },
+    [
+      busy,
+      currentGameId,
+      onRoomChange,
+      onSyncWallet,
+      onSameGameInviteJoined,
+      navigate,
+      acceptRoomInviteRecord,
+    ]
+  );
+
+  const handleDecline = useCallback(
+    async (inviteId) => {
+      if (busy) return;
+      setErrorState({ id: null, message: '' });
+      await declineRoomInvite(inviteId);
+    },
+    [busy, declineRoomInvite]
+  );
+
+  const handleDismiss = useCallback(
+    (inviteId) => {
+      setErrorState({ id: null, message: '' });
+      dismissInviteLocally(inviteId);
+    },
+    [dismissInviteLocally]
+  );
+
+  return (
+    <SocialContext.Provider value={social}>
+      {children}
+      <RoomInvitePopup
+        invite={social.activeInvite}
+        isInGame={isInGame}
+        busy={busy}
+        error={errorState.id === activeInviteId ? errorState.message : ''}
+        onAccept={handleAccept}
+        onDecline={handleDecline}
+        onDismiss={handleDismiss}
+      />
+    </SocialContext.Provider>
+  );
+}
+
 export default function App() {
   const [showCoinsGuide, setShowCoinsGuide] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [inviteJoinTick, setInviteJoinTick] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [roomsByOwner, setRoomsByOwner] = useState({ ownerId: null, rooms: {} });
   const lastRefillSyncRef = useRef(0);
@@ -376,6 +520,13 @@ export default function App() {
 
   return (
     <BrowserRouter>
+      <SocialShell
+        userId={userId}
+        enabled={lockState === 'ready'}
+        onRoomChange={handleActiveRoomChange}
+        onSyncWallet={syncCloudWallet}
+        onSameGameInviteJoined={() => setInviteJoinTick((n) => n + 1)}
+      >
       <nav className="arcade-topbar">
         <div className="topbar-left">
           <Link
@@ -726,7 +877,7 @@ export default function App() {
             path={`/${game.id}`}
             element={
               <GameShell
-                key={game.id}
+                key={`${game.id}:${inviteJoinTick}`}
                 game={game}
                 coins={coins}
                 isCloudMode={isCloudMode}
@@ -750,6 +901,7 @@ export default function App() {
           />
         ))}
       </Routes>
+      </SocialShell>
     </BrowserRouter>
   );
 }
