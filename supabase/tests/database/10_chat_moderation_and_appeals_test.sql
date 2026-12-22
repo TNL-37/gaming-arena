@@ -96,8 +96,14 @@ select ok(
   'strikes 1 and 2 warn user without banning'
 );
 
+select set_config(
+  'pgtap.res',
+  public.online_record_chat_strike('00000000-0000-0000-0000-00000000d001', 'CM2345', 'profanity_chat')::text,
+  true
+);
+
 select ok(
-  (public.online_record_chat_strike('00000000-0000-0000-0000-00000000d001', 'CM2345', 'profanity_chat')->>'banned')::boolean = true
+  (current_setting('pgtap.res')::jsonb->>'banned')::boolean = true
   and exists (select 1 from public.banned_users where user_id = '00000000-0000-0000-0000-00000000d001')
   and (select status from public.game_rooms where code = 'CM2345') = 'cancelled'
   and (select status from public.room_invites where room_code = 'CM2345' limit 1) = 'expired',
@@ -122,16 +128,28 @@ select ok(
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000d099', true);
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000d099","role":"authenticated"}', true);
 
+select set_config(
+  'pgtap.res',
+  public.admin_set_ban('00000000-0000-0000-0000-00000000d001', false, null)::text,
+  true
+);
+
 select ok(
-  (public.admin_set_ban('00000000-0000-0000-0000-00000000d001', false, null)->>'ok')::boolean = true
+  (current_setting('pgtap.res')::jsonb->>'ok')::boolean = true
   and not exists (select 1 from public.banned_users where user_id = '00000000-0000-0000-0000-00000000d001')
   and (select strike_count from public.chat_warnings where user_id = '00000000-0000-0000-0000-00000000d001') = 0
   and (select status from public.ban_appeals where user_id = '00000000-0000-0000-0000-00000000d001' limit 1) = 'accepted',
   'admin unban removes ban, resets chat_warnings to 0, and marks pending appeals accepted'
 );
 
+select set_config(
+  'pgtap.res',
+  public.admin_set_ban('00000000-0000-0000-0000-00000000d002', true, 'Manual test ban')::text,
+  true
+);
+
 select ok(
-  (public.admin_set_ban('00000000-0000-0000-0000-00000000d002', true, 'Manual test ban')->>'ok')::boolean = true
+  (current_setting('pgtap.res')::jsonb->>'ok')::boolean = true
   and (select status from public.room_invites where room_code = 'CM6789' limit 1) = 'expired',
   'admin ban succeeds and expires pending room invites via from_user_id'
 );

@@ -63,8 +63,14 @@ select is(
 
 update public.game_rooms set updated_at = now() - interval '2 minutes' where code = 'DB2345';
 
+select set_config(
+  'pgtap.res',
+  public.online_leave_dots_room('DB2345', '00000000-0000-0000-0000-00000000b002')::text,
+  true
+);
+
 select ok(
-  (public.online_leave_dots_room('DB2345', '00000000-0000-0000-0000-00000000b002')->>'ok')::boolean
+  (current_setting('pgtap.res')::jsonb->>'ok')::boolean
   and (select jsonb_array_length(players) from public.game_rooms where code = 'DB2345') = 1
   and (select updated_at < now() - interval '1 minute' from public.game_rooms where code = 'DB2345'),
   'guest leave removes player without resetting waiting room updated_at'
@@ -72,8 +78,14 @@ select ok(
 
 select public.online_join_dots_room('DB2345', '00000000-0000-0000-0000-00000000b002');
 
+select set_config(
+  'pgtap.res',
+  public.online_start_dots_room('DB2345', '00000000-0000-0000-0000-00000000b001')::text,
+  true
+);
+
 select ok(
-  (public.online_start_dots_room('DB2345', '00000000-0000-0000-0000-00000000b001')->'room'->>'status') = 'playing'
+  (current_setting('pgtap.res')::jsonb->'room'->>'status') = 'playing'
   and (select coins from public.profiles where id = '00000000-0000-0000-0000-00000000b001') = 850
   and (select coins from public.profiles where id = '00000000-0000-0000-0000-00000000b002') = 850,
   'host start moves Dots room to playing and deducts entry_cost from both players'
@@ -109,8 +121,14 @@ select ok(
 
 select public.online_leave_ludo_room('LU2345', '00000000-0000-0000-0000-00000000b003');
 
+select set_config(
+  'pgtap.res',
+  public.online_start_ludo_room('LU2345', '00000000-0000-0000-0000-00000000b001')::text,
+  true
+);
+
 select ok(
-  (public.online_start_ludo_room('LU2345', '00000000-0000-0000-0000-00000000b001')->'room'->>'status') = 'playing'
+  (current_setting('pgtap.res')::jsonb->'room'->>'status') = 'playing'
   and (select state->>'maxPlayers' from public.game_rooms where code = 'LU2345') = '2',
   'Ludo host start with 2 players sets status playing and maxPlayers to 2'
 );
@@ -132,8 +150,14 @@ values (
 insert into public.room_invites (room_code, game_id, from_user_id, to_user_id, is_public, entry_cost, status)
 values ('EX2345', 'dots-and-boxes', '00000000-0000-0000-0000-00000000b001', '00000000-0000-0000-0000-00000000b002', true, 150, 'pending');
 
+select set_config(
+  'pgtap.res',
+  public.online_check_waiting_room('EX2345', '00000000-0000-0000-0000-00000000b001')::text,
+  true
+);
+
 select ok(
-  (public.online_check_waiting_room('EX2345', '00000000-0000-0000-0000-00000000b001')->>'expired')::boolean = true
+  (current_setting('pgtap.res')::jsonb->>'expired')::boolean = true
   and (select status from public.game_rooms where code = 'EX2345') = 'cancelled'
   and (select status from public.room_invites where room_code = 'EX2345' limit 1) = 'expired',
   'online_check_waiting_room cancels expired waiting room and expires pending invite'

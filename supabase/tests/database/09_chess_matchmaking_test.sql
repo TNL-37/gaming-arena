@@ -59,8 +59,14 @@ select is(
   'player outside initial +/-150 Elo band does not pair immediately'
 );
 
+select set_config(
+  'pgtap.res',
+  public.online_enqueue_chess_match('00000000-0000-0000-0000-00000000c003', '10|0')::text,
+  true
+);
+
 select ok(
-  (public.online_enqueue_chess_match('00000000-0000-0000-0000-00000000c003', '10|0')->'room'->>'status') = 'playing'
+  (current_setting('pgtap.res')::jsonb->'room'->>'status') = 'playing'
   and (select coins from public.profiles where id = '00000000-0000-0000-0000-00000000c001') = 1000 - public.get_game_entry_cost('chess')
   and (select coins from public.profiles where id = '00000000-0000-0000-0000-00000000c003') = 1000 - public.get_game_entry_cost('chess')
   and (select state->>'matchmaking' from public.game_rooms where code = (select matched_room_code from public.chess_matchmaking_queue where user_id = '00000000-0000-0000-0000-00000000c001')) = 'true',
