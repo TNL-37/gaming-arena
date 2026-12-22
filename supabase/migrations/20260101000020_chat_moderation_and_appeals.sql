@@ -243,7 +243,7 @@ BEGIN
     UPDATE public.room_invites
       SET status = 'expired'
       WHERE status = 'pending'
-        AND (sender_id = p_user_id OR room_code IN (
+        AND (from_user_id = p_user_id OR room_code IN (
           SELECT code FROM public.game_rooms WHERE host_id = p_user_id AND status = 'cancelled'
         ));
 
@@ -381,7 +381,7 @@ BEGIN
 
     UPDATE public.room_invites
       SET status = 'expired'
-      WHERE status = 'pending' AND sender_id = p_target_user_id;
+      WHERE status = 'pending' AND from_user_id = p_target_user_id;
 
     UPDATE public.chess_matchmaking_queue
       SET status = 'cancelled', last_heartbeat_at = v_now
