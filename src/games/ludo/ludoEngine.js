@@ -3,9 +3,16 @@ import {
   SAFE_GLOBAL_INDICES,
   getMovableTokens,
   applyTokenMove,
+  chooseBestBotToken,
 } from '../../../supabase/functions/_shared/ludoRules.js';
 
-export { PLAYER_SLOTS, SAFE_GLOBAL_INDICES, getMovableTokens, applyTokenMove };
+export {
+  PLAYER_SLOTS,
+  SAFE_GLOBAL_INDICES,
+  getMovableTokens,
+  applyTokenMove,
+  chooseBestBotToken,
+};
 
 export const OUTER_TRACK = [
   [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
@@ -71,67 +78,18 @@ export function getStepSequence(fromStep, rolledValue) {
   return steps;
 }
 
-export function chooseBestBotToken(players, turnIdx, movable, dice) {
-  const current = players[turnIdx];
-  const myStart = PLAYER_SLOTS[current.slotId].startIdx;
-
-  const oppGlobals = [];
-  players.forEach((opp, oIdx) => {
-    if (oIdx === turnIdx) return;
-    const oppStart = PLAYER_SLOTS[opp.slotId].startIdx;
-    opp.tokens.forEach((step) => {
-      if (step >= 0 && step <= 50) {
-        oppGlobals.push((oppStart + step) % 52);
-      }
-    });
-  });
-
-  let bestIdx = movable[0];
-  let bestScore = -Infinity;
-
-  for (const idx of movable) {
-    const st = current.tokens[idx];
-    const newStep = st === -1 ? 0 : st + dice;
-    let score = newStep * 0.5;
-
-    if (newStep === 56) score += 150;
-    if (st === -1) score += 55;
-    if (st <= 50 && newStep >= 51) score += 90;
-
-    if (st >= 0 && st <= 50) {
-      const curGlobal = (myStart + st) % 52;
-      if (SAFE_GLOBAL_INDICES.has(curGlobal)) {
-        score -= 25;
-      } else {
-        const inDanger = oppGlobals.some((og) => {
-          const dist = (curGlobal - og + 52) % 52;
-          return dist >= 1 && dist <= 6;
-        });
-        if (inDanger) score += 45;
-      }
-    }
-
-    if (newStep >= 0 && newStep <= 50) {
-      const newGlobal = (myStart + newStep) % 52;
-      if (SAFE_GLOBAL_INDICES.has(newGlobal)) {
-        score += 60;
-      } else if (oppGlobals.includes(newGlobal)) {
-        score += 130;
-      }
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = idx;
-    }
-  }
-
-  return bestIdx;
-}
 
 export function getLudoRankings(players) {
   return [...players]
     .sort((a, b) => {
+      const aLeft = Boolean(a.leftReason);
+      const bLeft = Boolean(b.leftReason);
+      if (aLeft !== bLeft) return aLeft ? 1 : -1;
+      if (aLeft && bLeft) {
+        const aRank = Number.isFinite(Number(a.finalRank)) ? Number(a.finalRank) : 99;
+        const bRank = Number.isFinite(Number(b.finalRank)) ? Number(b.finalRank) : 99;
+        if (aRank !== bRank) return aRank - bRank;
+      }
       const aHome = a.tokens.filter((t) => t === 56).length;
       const bHome = b.tokens.filter((t) => t === 56).length;
       if (bHome !== aHome) return bHome - aHome;
@@ -139,10 +97,19 @@ export function getLudoRankings(players) {
       const bProg = b.tokens.reduce((s, t) => s + Math.max(0, t), 0);
       return bProg - aProg;
     })
-    .map((p) => ({
-      name: p.name,
-      color: p.color,
-      isBot: p.isBot,
-      detail: `${p.tokens.filter((t) => t === 56).length}/4 HOME`,
-    }));
+    .map((p) => {
+      const home = p.tokens.filter((t) => t === 56).length;
+      const suffix =
+        p.leftReason === 'suspended'
+          ? ' \u2022 SUSPENDED'
+          : p.leftReason === 'left'
+            ? ' \u2022 LEFT'
+            : '';
+      return {
+        name: p.name,
+        color: p.color,
+        isBot: p.isBot,
+        detail: `${home}/4 HOME${suffix}`,
+      };
+    });
 }

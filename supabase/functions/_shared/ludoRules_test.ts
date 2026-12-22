@@ -4,6 +4,7 @@ import {
   SAFE_GLOBAL_INDICES,
   getMovableTokens,
   applyTokenMove,
+  chooseBestBotToken,
 } from './ludoRules.js';
 
 Deno.test('PLAYER_SLOTS and SAFE_GLOBAL_INDICES have expected layout', () => {
@@ -77,4 +78,27 @@ Deno.test('applyTokenMove marks reachedHome and won when all tokens finish at 56
   assertEquals(res.reachedHome, true);
   assertEquals(res.won, true);
   assertEquals(res.extraTurn, true);
+});
+
+Deno.test('chooseBestBotToken prioritizes reaching home and capturing opponents', () => {
+  const homePlayers = [
+    { slotId: 0, username: 'bot', tokens: [54, 10, -1, -1] },
+    { slotId: 2, username: 'opp', tokens: [0, -1, -1, -1] },
+  ];
+  assertEquals(chooseBestBotToken(homePlayers, 0, [0, 1], 2), 0);
+
+  // Slot 0 step 0 + 1 => global 1 (captures Slot 1 at step 40 => (13 + 40) % 52 = 1)
+  const capPlayers = [
+    { slotId: 0, username: 'bot', tokens: [0, 10, -1, -1] },
+    { slotId: 1, username: 'opp', tokens: [40, -1, -1, -1] },
+  ];
+  assertEquals(chooseBestBotToken(capPlayers, 0, [0, 1], 1), 0);
+});
+
+Deno.test('chooseBestBotToken prefers leaving yard on 6 over routine outer-track move', () => {
+  const players = [
+    { slotId: 0, username: 'bot', tokens: [-1, 2, -1, -1] },
+    { slotId: 2, username: 'opp', tokens: [30, -1, -1, -1] },
+  ];
+  assertEquals(chooseBestBotToken(players, 0, [0, 1], 6), 0);
 });

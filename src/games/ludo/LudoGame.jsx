@@ -195,12 +195,46 @@ export default function LudoGame({
     });
   }, [propUserId]);
 
+  const currentUserIdRef = useRef(null);
+  const botSteppingRef = useRef(false);
+
   const applyOnlineRoom = useCallback((updated) => {
     if (!updated) {
       prevStatusRef.current = null;
       prevMoveCountRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
+      return;
+    }
+
+    const uid = currentUserIdRef.current;
+    if (
+      uid &&
+      updated.status === 'waiting' &&
+      Array.isArray(updated.players) &&
+      !updated.players.some((p) => p?.id === uid)
+    ) {
+      prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+      onSyncWalletRef.current?.();
+      return;
+    }
+
+    if (
+      uid &&
+      updated.status === 'playing' &&
+      Array.isArray(updated.players) &&
+      updated.players.some((p) => p?.id === uid && p?.isBot)
+    ) {
+      prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+      onSyncWalletRef.current?.();
       return;
     }
 
@@ -310,12 +344,16 @@ export default function LudoGame({
   const isOnline = mode === 'online';
   const onlineState = onlineRoom?.state || {};
 
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
+
   const activePlayers = isOnline
     ? (Array.isArray(onlineRoom?.players) ? onlineRoom.players : []).map((p) => ({
         ...p,
         slotId: Number(p.slotId) || 0,
         name: p.username || 'player',
-        isBot: false,
+        isBot: Boolean(p.isBot),
         tokens: Array.isArray(p.tokens) ? p.tokens : [-1, -1, -1, -1],
       }))
     : players;
@@ -324,14 +362,28 @@ export default function LudoGame({
   const activeDice = isOnline ? onlineState.dice : dice;
   const activeBanner = isOnline ? (onlineState.eventBanner || '') : eventBanner;
   const currentPlayer = activePlayers[activeTurnIdx];
-  const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId;
+  const myOnlineSeat = isOnline ? activePlayers.find((p) => p.id === currentUserId) : null;
+  const myOnlineSeatId = myOnlineSeat?.id ?? null;
+  const myOnlineSeatIsBot = Boolean(myOnlineSeat?.isBot);
+  const currentPlayerIsBot = Boolean(currentPlayer?.isBot);
+  const firstHumanOnlineId = isOnline
+    ? (activePlayers.find((p) => !p.isBot)?.id ?? null)
+    : null;
+  const onlineMoveCount = Number(onlineState.moveCount) || 0;
+  const onlineRoomStatus = onlineRoom?.status ?? null;
+  const isMyOnlineTurn = isOnline && currentPlayer?.id === currentUserId && !currentPlayer?.isBot;
   const turnElapsedSec = isOnline && onlineState.turnStartedAt ? Math.max(0, Math.floor((clockTick - Date.parse(onlineState.turnStartedAt)) / 1000)) : 0;
   const secondsUntilTimeout = Math.max(0, 180 - turnElapsedSec);
   const presence = useRoomPresence({
     roomCode: onlineRoomCode,
     players: activePlayers,
     currentUserId,
-    enabled: isOnline && phase === 'PLAYING' && onlineRoom?.status === 'playing',
+    enabled:
+      isOnline &&
+      phase === 'PLAYING' &&
+      onlineRoomStatus === 'playing' &&
+      Boolean(myOnlineSeatId) &&
+      !myOnlineSeatIsBot,
   });
 
   const onlineMovable =
@@ -347,12 +399,34 @@ export default function LudoGame({
 
   const handleOnlineResign = async () => {
     if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
+    if (activePlayers.length > 2) {
+      const confirmed = window.confirm(
+        'Leave this match? A bot will take your seat in the last available place with no coin refund or trophies.'
+      );
+      if (!confirmed) return;
+    }
     setOnlineBusy(true);
     setOnlineError('');
     const res = await callLudoServer({ action: 'resign', code: onlineRoomCode });
     setOnlineBusy(false);
-    if (res?.ok) applyOnlineRoom(res.room);
-    else setOnlineError(res?.error === 'account_banned' ? 'Your account has been suspended.' : 'Could not resign.');
+    if (res?.ok) {
+      if (res.room?.status === 'finished') {
+        applyOnlineRoom(res.room);
+      } else {
+        prevStatusRef.current = null;
+        prevMoveCountRef.current = 0;
+        setOnlineRoom(null);
+        onActiveRoomChangeRef.current?.(null);
+        setPhase('ONLINE_LOBBY');
+        onSyncWalletRef.current?.();
+      }
+    } else {
+      setOnlineError(
+        res?.error === 'account_banned'
+          ? 'Your account has been suspended.'
+          : 'Could not leave match.'
+      );
+    }
   };
 
   const handleClaimTimeout = async () => {
@@ -377,6 +451,57 @@ export default function LudoGame({
       setOnlineError(`Disconnect grace active (${Math.ceil(res.remaining_ms / 1000)}s left).`);
     } else setOnlineError('An opponent is still connected.');
   };
+
+  useEffect(() => {
+    if (
+      !isOnline ||
+      phase !== 'PLAYING' ||
+      onlineRoomStatus !== 'playing' ||
+      !onlineRoomCode ||
+      !myOnlineSeatId ||
+      myOnlineSeatIsBot ||
+      !currentPlayerIsBot
+    ) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const delayMs = currentUserId === firstHumanOnlineId ? 650 : 1800;
+    const timerId = setTimeout(async () => {
+      if (cancelled || botSteppingRef.current) return;
+      botSteppingRef.current = true;
+      try {
+        const res = await callLudoServer({ action: 'bot_step', code: onlineRoomCode });
+        if (cancelled) return;
+        if (res?.ok && res.room) {
+          applyOnlineRoom(res.room);
+        } else if (res?.error === 'account_banned') {
+          setOnlineError('Your account has been suspended.');
+          onSyncWalletRef.current?.();
+        }
+      } finally {
+        botSteppingRef.current = false;
+      }
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [
+    isOnline,
+    phase,
+    onlineRoomStatus,
+    onlineRoomCode,
+    myOnlineSeatId,
+    myOnlineSeatIsBot,
+    currentPlayerIsBot,
+    currentUserId,
+    firstHumanOnlineId,
+    onlineMoveCount,
+    callLudoServer,
+    applyOnlineRoom,
+  ]);
 
   const startGame = () => {
     if (mode === 'online') {
@@ -950,14 +1075,15 @@ export default function LudoGame({
               color: p.color,
             }}
           >
-            {isOnline ? `@${p.name}` : p.name}: {p.tokens.filter((t) => t === 56).length}/4
+            {isOnline ? `${p.isBot ? '\u{1F916} ' : ''}@${p.name}` : p.name}: {p.tokens.filter((t) => t === 56).length}/4
+            {isOnline && p.leftReason === 'suspended' ? ' (BANNED)' : isOnline && p.leftReason === 'left' ? ' (BOT)' : ''}
           </div>
         ))}
       </div>
 
       {isOnline && phase === 'PLAYING' && (
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          {!isMyOnlineTurn && secondsUntilTimeout === 0 && (
+          {!isMyOnlineTurn && !currentPlayerIsBot && secondsUntilTimeout === 0 && (
             <button
               type="button"
               className="pixel-tab"
@@ -979,7 +1105,7 @@ export default function LudoGame({
               CLAIM WIN (DISCONNECTED)
             </button>
           )}
-          {activePlayers.length === 2 && (
+          {myOnlineSeat && !myOnlineSeat.isBot && (
             <button
               type="button"
               className="pixel-tab"
@@ -987,7 +1113,7 @@ export default function LudoGame({
               onClick={handleOnlineResign}
               disabled={onlineBusy}
             >
-              {'\u{1F3F3}\uFE0F'} RESIGN
+              {activePlayers.length === 2 ? '\u{1F3F3}\uFE0F RESIGN' : '\u{1F6AA} LEAVE'}
             </button>
           )}
         </div>

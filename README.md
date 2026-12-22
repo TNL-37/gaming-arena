@@ -30,7 +30,7 @@ A full-stack retro arcade web app built with **React 19**, **React Router 7**, *
   * `dots-server` & `ludo-server` — room lifecycle (`create`, `join`, `start`, `leave`, `cancel`, `check_expiry`), server-validated moves, timeouts/disconnect claims
   * `chat-server` — quick-chat/text validation, profanity 3-strike enforcement, and ban recovery appeal email delivery
   * `feedback-server` — player feedback report submission and optional email notification
-* **Database Migrations:** 20 files (`20260101000001` through `20260101000021`; `006` is skipped)
+* **Database Migrations:** 21 files (`20260101000001` through `20260101000022`; `006` is skipped)
 
 ## Setup
 
@@ -45,7 +45,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=<YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY>
 Without these variables configured, the app falls back to local/offline mode for single-player and local games.
 
 ### 2. Apply Database Migrations
-Apply the 20 migration files in order (`20260101000001` through `20260101000021`; there is no `006` file):
+Apply the 21 migration files in order (`20260101000001` through `20260101000022`; there is no `006` file):
 * **CLI (fresh project):** `npx supabase db push`
 * **Manual:** Paste and run each SQL file sequentially in **Supabase -> SQL Editor**. Ensure `pg_cron` and Realtime are enabled on the project.
 
@@ -90,7 +90,7 @@ npm run build
 GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
 * **`verify` (Node 24):** `oxlint`, Vitest with v8 coverage (**54 tests — 91.78% statements / 84.46% branches / 91.4% functions / 94.36% lines**), Vite build, and Playwright E2E smoke tests. Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
 * **`deno-tests` (Deno v2.x):** `deno test --allow-env supabase/functions/_shared supabase/functions/chat-server` (`http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `handler_test.ts`).
-* **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 10 pgTAP suites (**199 assertions**, `01_schema_rls_test.sql` through `10_chat_moderation_and_appeals_test.sql`).
+* **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 11 pgTAP suites (**218 assertions**, `01_schema_rls_test.sql` through `11_ban_guest_eviction_and_ludo_bot_takeover_test.sql`).
 
 ## Known Limits & Test Backlog
 * **Solo & vs-Bot reporting:** Solo and bot game results are client-reported and rate-limited server-side rather than server-simulated (known design limit, not a bug).

@@ -1,5 +1,5 @@
 import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
-import { getMovableTokens, applyTokenMove } from '../_shared/ludoRules.js';
+import { getMovableTokens, applyTokenMove, chooseBestBotToken } from '../_shared/ludoRules.js';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 Deno.serve(async (req) => {
@@ -130,6 +130,9 @@ Deno.serve(async (req) => {
       if (!current || current.id !== user.id) {
         return makeJsonResponse(req, { ok: false, error: 'not_your_turn' }, 400);
       }
+      if (current.isBot) {
+        return makeJsonResponse(req, { ok: false, error: 'already_left' }, 400);
+      }
       if (state.dice !== null && state.dice !== undefined) {
         return makeJsonResponse(req, { ok: false, error: 'already_rolled' }, 400);
       }
@@ -205,6 +208,9 @@ Deno.serve(async (req) => {
       if (!current || current.id !== user.id) {
         return makeJsonResponse(req, { ok: false, error: 'not_your_turn' }, 400);
       }
+      if (current.isBot) {
+        return makeJsonResponse(req, { ok: false, error: 'already_left' }, 400);
+      }
       if (!Number.isInteger(dice) || dice < 1 || dice > 6) {
         return makeJsonResponse(req, { ok: false, error: 'roll_first' }, 400);
       }
@@ -260,6 +266,130 @@ Deno.serve(async (req) => {
           last_seen_at: new Date().toISOString(),
         }).then(() => null, () => null);
       }
+      return makeJsonResponse(req, data);
+    }
+
+    if (action === 'bot_step') {
+      const code = String(body?.code || '').trim().toUpperCase();
+      const { data: room, error: roomErr } = await admin
+        .from('game_rooms')
+        .select('*')
+        .eq('code', code)
+        .single();
+
+      if (roomErr || !room || room.game_id !== 'ludo') {
+        return makeJsonResponse(req, { ok: false, error: 'room_not_found' }, 404);
+      }
+      if (room.status !== 'playing') {
+        return makeJsonResponse(req, { ok: false, error: 'match_not_active' }, 400);
+      }
+
+      const players = Array.isArray(room.players) ? room.players : [];
+      const caller = players.find((p: any) => p.id === user.id && !p.isBot);
+      if (!caller) {
+        return makeJsonResponse(req, { ok: false, error: 'not_a_player' }, 403);
+      }
+
+      const { data: banRow, error: banErr } = await admin
+        .from('banned_users')
+        .select('user_id')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (banErr) {
+        logEvent('error', 'ludo-server', 'ban_check_failed', { message: banErr.message });
+        return makeJsonResponse(req, { ok: false, error: 'server_error' }, 500);
+      }
+      if (banRow) {
+        return makeJsonResponse(req, { ok: false, error: 'account_banned' }, 403);
+      }
+
+      const state = room.state || {};
+      const turnIdx = Number(state.turnIdx) || 0;
+      const moveCount = Number(state.moveCount) || 0;
+      const current = players[turnIdx];
+      if (!current || !current.isBot) {
+        return makeJsonResponse(req, { ok: false, error: 'not_bot_turn' }, 400);
+      }
+
+      let nextPlayers = players;
+      let nextTurnIdx = turnIdx;
+      let nextDice: number | null = null;
+      let banner = '';
+      let winnerId: string | null = null;
+      let result: any = null;
+
+      if (state.dice === null || state.dice === undefined) {
+        const dice = Math.floor(Math.random() * 6) + 1;
+        const movable = getMovableTokens(current.tokens || [], dice);
+        if (movable.length === 0) {
+          nextTurnIdx = (turnIdx + 1) % players.length;
+          nextDice = null;
+          banner = `@${current.username} (BOT) ROLLED ${dice} \u2014 NO MOVES`;
+        } else {
+          nextDice = dice;
+          banner = `@${current.username} (BOT) ROLLED ${dice}`;
+        }
+      } else {
+        const dice = Number(state.dice);
+        const tokens: number[] = Array.isArray(current.tokens) ? [...current.tokens] : [-1, -1, -1, -1];
+        const movable = getMovableTokens(tokens, dice);
+        if (!Number.isInteger(dice) || dice < 1 || dice > 6 || movable.length === 0) {
+          nextTurnIdx = (turnIdx + 1) % players.length;
+          nextDice = null;
+          banner = `@${current.username} (BOT) PASSED`;
+        } else {
+          const tokenIdx = chooseBestBotToken(players, turnIdx, movable, dice);
+          const outcome = applyTokenMove(players, turnIdx, tokenIdx, dice);
+          nextPlayers = outcome.nextPlayers;
+          nextTurnIdx = outcome.won
+            ? turnIdx
+            : outcome.extraTurn
+              ? turnIdx
+              : (turnIdx + 1) % nextPlayers.length;
+
+          if (outcome.reachedHome) {
+            banner = `HOME! @${current.username} (BOT) SCORED A TOKEN`;
+          } else if (outcome.captured) {
+            banner = `CUT! @${current.username} (BOT) CAPTURED @${outcome.capturedNames.join(', ')}`;
+          } else if (outcome.extraTurn) {
+            banner = `EXTRA TURN FOR @${current.username} (BOT)`;
+          } else {
+            banner = `@${current.username} (BOT) MOVED`;
+          }
+
+          if (outcome.won) {
+            winnerId = null;
+            result = {
+              isOver: true,
+              winnerId: null,
+              isBotWin: true,
+              reason: `BOT (@${current.username}) TAKES 1ST PLACE!`,
+            };
+          }
+        }
+      }
+
+      const nextState = {
+        ...state,
+        turnIdx: nextTurnIdx,
+        dice: nextDice,
+        moveCount: moveCount + 1,
+        eventBanner: banner,
+        result,
+        settlement: null,
+      };
+
+      const { data, error } = await admin.rpc('online_commit_ludo_state', {
+        p_code: code,
+        p_expected_moves: moveCount,
+        p_next_players: nextPlayers,
+        p_next_state: nextState,
+        p_winner_id: winnerId,
+        p_is_tie: false,
+        p_result: result,
+      });
+
+      if (error) return makeJsonResponse(req, { ok: false, error: mapRpcError('ludo-server', action, error) }, 400);
       return makeJsonResponse(req, data);
     }
 

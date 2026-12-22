@@ -119,6 +119,8 @@ export default function DotsAndBoxesGame({
     });
   }, [propUserId]);
 
+  const currentUserIdRef = useRef(null);
+
   const applyOnlineRoom = useCallback((updated) => {
     if (!updated) {
       prevStatusRef.current = null;
@@ -126,6 +128,23 @@ export default function DotsAndBoxesGame({
       prevScoreTotalRef.current = 0;
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
+      return;
+    }
+
+    const uid = currentUserIdRef.current;
+    if (
+      uid &&
+      updated.status === 'waiting' &&
+      Array.isArray(updated.players) &&
+      !updated.players.some((p) => p?.id === uid)
+    ) {
+      prevStatusRef.current = null;
+      prevMoveCountRef.current = 0;
+      prevScoreTotalRef.current = 0;
+      setOnlineRoom(null);
+      onActiveRoomChangeRef.current?.(null);
+      setPhase('ONLINE_LOBBY');
+      onSyncWalletRef.current?.();
       return;
     }
 
@@ -225,6 +244,10 @@ export default function DotsAndBoxesGame({
       supabase.removeChannel(channel);
     };
   }, [onlineRoomCode, applyOnlineRoom]);
+
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
 
   const isOnline = mode === 'online';
   const onlineState = onlineRoom?.state || {};

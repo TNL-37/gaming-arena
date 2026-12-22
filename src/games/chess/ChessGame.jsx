@@ -795,7 +795,8 @@ export default function ChessGame({
       : activeResult.reason.includes('RESIGNED') ||
           activeResult.reason.includes('TIMED OUT') ||
           activeResult.reason.includes('FLAGGED') ||
-          activeResult.reason.includes('DISCONNECTED')
+          activeResult.reason.includes('DISCONNECTED') ||
+          activeResult.reason.includes('WAS SUSPENDED')
         ? isOnline
           ? onlineWon
             ? 'YOU WIN!'

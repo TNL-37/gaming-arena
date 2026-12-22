@@ -60,3 +60,62 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
 
   return { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn };
 }
+
+export function chooseBestBotToken(players, turnIdx, movable, dice) {
+  const current = players[turnIdx];
+  const myStart = PLAYER_SLOTS[Number(current.slotId) || 0].startIdx;
+  const curTokens = current.tokens || [];
+
+  const oppGlobals = [];
+  players.forEach((opp, oIdx) => {
+    if (oIdx === turnIdx) return;
+    const oppStart = PLAYER_SLOTS[Number(opp.slotId) || 0].startIdx;
+    (opp.tokens || []).forEach((step) => {
+      if (step >= 0 && step <= 50) {
+        oppGlobals.push((oppStart + step) % 52);
+      }
+    });
+  });
+
+  let bestIdx = movable[0];
+  let bestScore = -Infinity;
+
+  for (const idx of movable) {
+    const st = curTokens[idx];
+    const newStep = st === -1 ? 0 : st + dice;
+    let score = newStep * 0.5;
+
+    if (newStep === 56) score += 150;
+    if (st === -1) score += 55;
+    if (st <= 50 && newStep >= 51) score += 90;
+
+    if (st >= 0 && st <= 50) {
+      const curGlobal = (myStart + st) % 52;
+      if (SAFE_GLOBAL_INDICES.has(curGlobal)) {
+        score -= 25;
+      } else {
+        const inDanger = oppGlobals.some((og) => {
+          const dist = (curGlobal - og + 52) % 52;
+          return dist >= 1 && dist <= 6;
+        });
+        if (inDanger) score += 45;
+      }
+    }
+
+    if (newStep >= 0 && newStep <= 50) {
+      const newGlobal = (myStart + newStep) % 52;
+      if (SAFE_GLOBAL_INDICES.has(newGlobal)) {
+        score += 60;
+      } else if (oppGlobals.includes(newGlobal)) {
+        score += 130;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+  }
+
+  return bestIdx;
+}

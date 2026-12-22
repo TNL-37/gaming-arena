@@ -31,7 +31,7 @@ export function computePresenceStatus({
 
   for (const opp of opponents) {
     const oppId = opp?.id;
-    if (!oppId) continue;
+    if (!oppId || opp.isBot) continue;
     validOppCount += 1;
 
     const rawSeen = peerLastSeen[oppId];
@@ -182,7 +182,7 @@ export function useRoomPresence({ roomCode, players = [], currentUserId, enabled
   }, [activeKey, roomCode, currentUserId]);
 
   const opponents = useMemo(
-    () => (Array.isArray(players) ? players.filter((p) => p?.id && p.id !== currentUserId) : []),
+    () => (Array.isArray(players) ? players.filter((p) => p?.id && !p.isBot && p.id !== currentUserId) : []),
     [players, currentUserId]
   );
 
