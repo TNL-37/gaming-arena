@@ -31,6 +31,13 @@ const BLOCKED_SAMPLES: Array<[string, string]> = [
   ['leetspeak Hindi term', 'g@ndu'],
   ['exact Hindi abbreviation', 'bsdk'],
   ['asterisk-split Hindi abbreviation', 'b*s*d*k'],
+  ['Hindi term chod', 'chod'],
+  ['Hindi abbreviation bc', 'bc'],
+  ['Hindi abbreviation mc', 'mc'],
+  ['Hindi term chut', 'chut'],
+  ['Hindi abbreviation tmkc', 'tmkc'],
+  ['spaced Hindi abbreviation tmkc', 't m k c'],
+  ['asterisk-split Hindi abbreviation tbkc', 't*b*k*c'],
 ];
 
 const ALLOWED_SAMPLES: Array<[string, string]> = [
@@ -46,6 +53,11 @@ const ALLOWED_SAMPLES: Array<[string, string]> = [
   ['time control text', '10|0 blitz rematch?'],
   ['score text', 'GGWP 3-0!'],
   ['username mention', '@reed well played'],
+  ['false positive: BBC', 'Did you watch BBC?'],
+  ['false positive: chutney', 'mint chutney'],
+  ['false positive: parachute', 'open the parachute'],
+  ['false positive: psychodrama', 'cool psychodrama'],
+  ['false positive: McDonalds', "McDonald's later?"],
 ];
 
 Deno.test('containsProfanity blocks direct, spaced, masked, leetspeak, unicode, and Hinglish profanity', () => {

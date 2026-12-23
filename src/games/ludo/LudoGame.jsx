@@ -78,7 +78,13 @@ export default function LudoGame({
   onSyncWallet,
 }) {
   const hasInitialOnline =
-    initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+    initialRoom &&
+    (initialRoom.status === 'waiting' || initialRoom.status === 'playing') &&
+    !(
+      propUserId &&
+      Array.isArray(initialRoom.players) &&
+      initialRoom.players.some((p) => p?.id === propUserId && p?.isBot)
+    );
   const [initialLocal] = useState(() => {
     if (hasInitialOnline) return null;
     const saved = loadLocalMatch('ludo', propUserId);
@@ -137,7 +143,12 @@ export default function LudoGame({
     !seenInitialCode &&
     phase === 'SETUP' &&
     initialRoom &&
-    (initialRoom.status === 'waiting' || initialRoom.status === 'playing')
+    (initialRoom.status === 'waiting' || initialRoom.status === 'playing') &&
+    !(
+      currentUserId &&
+      Array.isArray(initialRoom.players) &&
+      initialRoom.players.some((p) => p?.id === currentUserId && p?.isBot)
+    )
   ) {
     setSeenInitialCode(initialRoom.code);
     setOnlineRoom(initialRoom);
@@ -399,12 +410,11 @@ export default function LudoGame({
 
   const handleOnlineResign = async () => {
     if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
-    if (activePlayers.length > 2) {
-      const confirmed = window.confirm(
-        'Leave this match? A bot will take your seat in the last available place with no coin refund or trophies.'
-      );
-      if (!confirmed) return;
-    }
+    const msg =
+      activePlayers.length > 2
+        ? 'Are you sure you want to leave this match? A bot will take your seat in the last available place with no coin refund or trophies, and you will not be able to rejoin.'
+        : 'Are you sure you want to resign? Your opponent wins immediately and you will not be able to rejoin this match.';
+    if (!window.confirm(msg)) return;
     setOnlineBusy(true);
     setOnlineError('');
     const res = await callLudoServer({ action: 'resign', code: onlineRoomCode });

@@ -5,6 +5,7 @@ export const DIFFICULTIES = {
 };
 
 export const MAX_HINTS = 3;
+export const MAX_MISTAKES = 3;
 
 // Deterministic Mulberry32 PRNG for date-seeded Daily Challenges
 export function createSeededRng(seedStr) {

@@ -174,6 +174,7 @@ export default function HomeHub({
           {activeRoomGames.map((g) => {
             const room = activeRooms[g.id];
             const isLive = room.status === 'playing';
+            const visLabel = room.is_public === false ? 'PRIVATE' : 'PUBLIC';
             return (
               <div
                 key={room.code}
@@ -196,7 +197,7 @@ export default function HomeHub({
                     color: '#22d3ee',
                   }}
                 >
-                  {g.icon} {isLive ? `LIVE ${g.title} MATCH` : `WAITING ${g.title} ROOM`} ({room.code})
+                  {g.icon} {isLive ? `LIVE ${g.title} MATCH` : `WAITING ${g.title} LOBBY`} ({room.code} {'\u2022'} {visLabel})
                 </div>
                 <button
                   type="button"
@@ -204,7 +205,7 @@ export default function HomeHub({
                   style={{ borderColor: '#facc15', color: '#facc15' }}
                   onClick={() => navigate(`/${g.id}`)}
                 >
-                  {isLive ? 'REJOIN MATCH' : 'OPEN ROOM'}
+                  {isLive ? 'REJOIN MATCH' : 'REJOIN LOBBY'}
                 </button>
               </div>
             );

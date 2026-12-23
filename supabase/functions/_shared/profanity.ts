@@ -58,11 +58,14 @@ const EXACT_BLOCKED_TERMS = new Set([
   'wanker',
   'whore',
   // Common Roman-script Hindi abusive terms
+  'bc',
   'behenchod',
   'bhenchod',
   'bhosdi',
   'bhosdike',
   'bsdk',
+  'chod',
+  'chut',
   'chutiya',
   'chutiye',
   'gaandu',
@@ -73,7 +76,10 @@ const EXACT_BLOCKED_TERMS = new Set([
   'loda',
   'lodu',
   'madarchod',
+  'mc',
   'randi',
+  'tbkc',
+  'tmkc',
 ]);
 
 // High-signal unambiguous roots only (avoids Scunthorpe false positives like "scunthorpe", "class", "pass")
@@ -148,10 +154,12 @@ export function containsProfanity(raw: string): boolean {
   for (const variant of variants) {
     const tokens = variant.split(/[^a-z]+/).filter(Boolean);
     for (const tok of tokens) {
+      const collapsedTwo = collapseRuns(tok, 2);
+      const collapsedOne = collapseRuns(tok, 1);
       if (
         EXACT_BLOCKED_TERMS.has(tok) ||
-        EXACT_BLOCKED_TERMS.has(collapseRuns(tok, 2)) ||
-        EXACT_BLOCKED_TERMS.has(collapseRuns(tok, 1))
+        (collapsedTwo.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedTwo)) ||
+        (collapsedOne.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedOne))
       ) {
         return true;
       }

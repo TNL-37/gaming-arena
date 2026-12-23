@@ -288,6 +288,13 @@ export default function DotsAndBoxesGame({
 
   const handleOnlineResign = async () => {
     if (!isOnline || !onlineRoomCode || onlineBusy || phase !== 'PLAYING') return;
+    if (
+      !window.confirm(
+        'Are you sure you want to resign? Your opponent wins immediately and you will not be able to rejoin this match.'
+      )
+    ) {
+      return;
+    }
     setOnlineBusy(true);
     setOnlineError('');
     const res = await callDotsServer({ action: 'resign', code: onlineRoomCode });

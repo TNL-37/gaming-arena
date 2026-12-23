@@ -124,6 +124,7 @@ test('two browsers play an online chess match with realtime sync', async ({ brow
     await expect(blackPage.getByText(/YOUR TURN/i)).toBeVisible({ timeout: 15000 });
 
     // White resigns; both browsers show end-of-match modal
+    whitePage.once('dialog', (dialog) => dialog.accept());
     await whitePage.getByRole('button', { name: /RESIGN/i }).click();
     await expect(whitePage.getByText('GAME OVER')).toBeVisible({ timeout: 15000 });
     await expect(blackPage.getByText('YOU WIN!')).toBeVisible({ timeout: 15000 });

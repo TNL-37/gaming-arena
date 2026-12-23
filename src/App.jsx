@@ -39,6 +39,11 @@ async function fetchActiveRoomsForUser(userId) {
 
     const byGame = {};
     for (const room of data) {
+      const mySeat = Array.isArray(room.players)
+        ? room.players.find((p) => p?.id === userId)
+        : null;
+      if (!mySeat || mySeat.isBot) continue;
+
       const existing = byGame[room.game_id];
       if (!existing || (existing.status === 'waiting' && room.status === 'playing')) {
         byGame[room.game_id] = room;
@@ -275,12 +280,31 @@ export default function App() {
     }));
   }, [isCloudMode, userId]);
 
+  const activeRoomCodesRef = useRef(new Set());
+  useEffect(() => {
+    const rooms =
+      isCloudMode && roomsByOwner.ownerId === userId ? roomsByOwner.rooms : {};
+    activeRoomCodesRef.current = new Set(
+      Object.values(rooms)
+        .map((r) => r?.code)
+        .filter(Boolean)
+    );
+  }, [isCloudMode, roomsByOwner, userId]);
+
   const handleActiveRoomChange = useCallback(
     (gameId, room) => {
       setRoomsByOwner((prev) => {
         const base = prev.ownerId === userId ? prev.rooms : {};
         const next = { ...base };
-        if (room && (room.status === 'waiting' || room.status === 'playing')) {
+        const mySeat = Array.isArray(room?.players)
+          ? room.players.find((p) => p?.id === userId)
+          : null;
+        if (
+          room &&
+          (room.status === 'waiting' || room.status === 'playing') &&
+          mySeat &&
+          !mySeat.isBot
+        ) {
           next[gameId] = room;
         } else {
           delete next[gameId];
@@ -305,6 +329,34 @@ export default function App() {
       cancelled = true;
     };
   }, [isCloudMode, userId]);
+
+  useEffect(() => {
+    if (!supabase || !isCloudMode || !userId) return undefined;
+    const involvesUser = (row) => {
+      if (!row || typeof row !== 'object') return false;
+      if (row.host_id === userId) return true;
+      return Array.isArray(row.players) && row.players.some((p) => p?.id === userId);
+    };
+    const channel = supabase
+      .channel(`user-active-rooms-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_rooms' },
+        (payload) => {
+          if (
+            involvesUser(payload.new) ||
+            involvesUser(payload.old) ||
+            (payload.new?.code && activeRoomCodesRef.current.has(payload.new.code))
+          ) {
+            refreshActiveRooms();
+          }
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [isCloudMode, userId, refreshActiveRooms]);
 
   useEffect(() => {
     if (!isCloudMode) return undefined;

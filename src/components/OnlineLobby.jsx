@@ -281,6 +281,7 @@ export default function OnlineLobby({
 
   const handleLeave = async () => {
     if (busy || !activeRoom) return;
+    if (!window.confirm('Are you sure you want to leave this lobby?')) return;
     setBusy(true);
     setError('');
     const res = await onCallServer({ action: 'leave', code: activeRoom.code });
@@ -301,6 +302,7 @@ export default function OnlineLobby({
 
   const handleCancel = async () => {
     if (busy || !activeRoom) return;
+    if (!window.confirm('Are you sure you want to cancel and close this lobby for everyone?')) return;
     setBusy(true);
     setError('');
     const res = await onCallServer({ action: 'cancel', code: activeRoom.code });

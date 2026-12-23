@@ -504,6 +504,13 @@ export default function ChessGame({
     if (phase !== 'PLAYING') return;
     if (isOnline) {
       if (!onlineRoomCode || onlineBusy) return;
+      if (
+        !window.confirm(
+          'Are you sure you want to resign? Your opponent wins immediately and you will not be able to rejoin this match.'
+        )
+      ) {
+        return;
+      }
       setOnlineBusy(true);
       const res = await callChessServer({ action: 'resign', code: onlineRoomCode });
       setOnlineBusy(false);

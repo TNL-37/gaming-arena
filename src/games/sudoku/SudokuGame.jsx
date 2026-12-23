@@ -3,6 +3,7 @@ import ResultModal from '../../components/ResultModal';
 import {
   DIFFICULTIES,
   MAX_HINTS,
+  MAX_MISTAKES,
   getTodayDateKey,
   generatePuzzle,
   generateDailyPuzzle,
@@ -50,6 +51,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
   const [mistakes, setMistakes] = useState(0);
   const [hintsLeft, setHintsLeft] = useState(MAX_HINTS);
   const [won, setWon] = useState(false);
+  const [lost, setLost] = useState(false);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
 
   const hasTicketRef = useRef(false);
@@ -71,13 +73,14 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       setMistakes(0);
       setHintsLeft(MAX_HINTS);
       setWon(false);
+      setLost(false);
     },
     [mode]
   );
 
   const placeNumber = useCallback(
     (num) => {
-      if (!selected || won) return false;
+      if (!selected || won || lost) return false;
       const [r, c] = selected;
       if (puzzleData.puzzle[r][c] !== 0) return false;
       if (board[r][c] === num) return false;
@@ -93,7 +96,15 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       setBoard(next);
 
       if (num !== 0 && num !== puzzleData.solution[r][c]) {
-        setMistakes((m) => m + 1);
+        const nextMistakes = mistakes + 1;
+        setMistakes(nextMistakes);
+        if (nextMistakes >= MAX_MISTAKES) {
+          setLost(true);
+          hasTicketRef.current = false;
+          hasMadeMoveRef.current = false;
+          onMatchEnd?.(false);
+        }
+        return true;
       }
 
       const isComplete = next.every((row, ri) =>
@@ -110,11 +121,11 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
       }
       return true;
     },
-    [selected, won, puzzleData, board, mode, onConsumeTicket, onMatchEnd]
+    [selected, won, lost, mistakes, puzzleData, board, mode, onConsumeTicket, onMatchEnd]
   );
 
   const handleHint = () => {
-    if (!selected || won || hintsLeft <= 0) return;
+    if (!selected || won || lost || hintsLeft <= 0) return;
     const [r, c] = selected;
     if (puzzleData.puzzle[r][c] !== 0) return;
     if (board[r][c] === puzzleData.solution[r][c]) return;
@@ -127,7 +138,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (!selected || won) return;
+      if (!selected || won || lost) return;
       if (e.key >= '1' && e.key <= '9') {
         placeNumber(Number(e.key));
       } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === '0') {
@@ -136,7 +147,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selected, won, placeNumber]);
+  }, [selected, won, lost, placeNumber]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
@@ -168,7 +179,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
           {mode === 'DAILY' ? `DAILY ${getTodayDateKey()}` : `MODE: ${mode}`}
         </span>
         <span style={{ color: '#facc15' }}>HINTS: {hintsLeft}/{MAX_HINTS}</span>
-        <span style={{ color: '#f43f5e' }}>ERR: {mistakes}</span>
+        <span style={{ color: '#f43f5e' }}>ERR: {mistakes}/{MAX_MISTAKES}</span>
       </div>
 
       <div
@@ -233,6 +244,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
           <button
             key={n}
             className="pixel-tab"
+            disabled={won || lost}
             style={{ minWidth: '36px', padding: 'clamp(8px, 2vw, 10px) clamp(10px, 2.6vw, 12px)', touchAction: 'manipulation' }}
             onClick={() => placeNumber(n)}
           >
@@ -241,6 +253,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
         ))}
         <button
           className="pixel-tab"
+          disabled={won || lost}
           style={{ touchAction: 'manipulation' }}
           onClick={() => placeNumber(0)}
         >
@@ -248,12 +261,12 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
         </button>
         <button
           className="pixel-tab"
-          disabled={hintsLeft <= 0}
+          disabled={hintsLeft <= 0 || won || lost}
           style={{
-            borderColor: hintsLeft > 0 ? '#facc15' : '#475569',
-            color: hintsLeft > 0 ? '#facc15' : '#64748b',
-            opacity: hintsLeft > 0 ? 1 : 0.5,
-            cursor: hintsLeft > 0 ? 'pointer' : 'not-allowed',
+            borderColor: hintsLeft > 0 && !won && !lost ? '#facc15' : '#475569',
+            color: hintsLeft > 0 && !won && !lost ? '#facc15' : '#64748b',
+            opacity: hintsLeft > 0 && !won && !lost ? 1 : 0.5,
+            cursor: hintsLeft > 0 && !won && !lost ? 'pointer' : 'not-allowed',
             touchAction: 'manipulation',
           }}
           onClick={handleHint}
@@ -268,10 +281,19 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
           title={mode === 'DAILY' ? 'DAILY CHALLENGE CLEARED!' : 'PUZZLE SOLVED!'}
           subtitle={
             mode === 'DAILY'
-              ? `STREAK: ${dailyMeta.streak} DAY${dailyMeta.streak === 1 ? '' : 'S'} \u2022 MISTAKES: ${mistakes}`
-              : `MODE: ${mode} \u2022 MISTAKES: ${mistakes}`
+              ? `STREAK: ${dailyMeta.streak} DAY${dailyMeta.streak === 1 ? '' : 'S'} \u2022 MISTAKES: ${mistakes}/${MAX_MISTAKES}`
+              : `MODE: ${mode} \u2022 MISTAKES: ${mistakes}/${MAX_MISTAKES}`
           }
           accentColor="#a855f7"
+          onPlayAgain={() => startNewGame(mode)}
+        />
+      )}
+      {lost && (
+        <ResultModal
+          type="lose"
+          title="GAME OVER"
+          subtitle={`TOO MANY MISTAKES (${mistakes}/${MAX_MISTAKES}) \u2022 MODE: ${mode}`}
+          accentColor="#f43f5e"
           onPlayAgain={() => startNewGame(mode)}
         />
       )}
