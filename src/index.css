@@ -29,7 +29,8 @@ html,
 body {
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
+  touch-action: pan-x pan-y;
 }
 
 body {
@@ -647,8 +648,11 @@ svg {
 }
 
 @media (pointer: coarse) and (hover: none) {
-  body {
+  html {
     overscroll-behavior-y: contain;
+  }
+
+  body {
     -webkit-tap-highlight-color: transparent;
   }
 
