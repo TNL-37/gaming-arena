@@ -64,7 +64,11 @@ svg {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px 14px;
-  padding: 12px clamp(12px, 3vw, 24px);
+  padding:
+    calc(12px + env(safe-area-inset-top, 0px))
+    calc(clamp(12px, 3vw, 24px) + env(safe-area-inset-right, 0px))
+    12px
+    calc(clamp(12px, 3vw, 24px) + env(safe-area-inset-left, 0px));
   background: #0e1630;
   border-bottom: 4px solid #263566;
   font-family: var(--font-pixel);
@@ -99,7 +103,11 @@ svg {
   width: 100%;
   max-width: 1160px;
   margin: 0 auto;
-  padding: clamp(20px, 4vw, 36px) clamp(12px, 3vw, 20px) 48px;
+  padding:
+    clamp(20px, 4vw, 36px)
+    calc(clamp(12px, 3vw, 20px) + env(safe-area-inset-right, 0px))
+    calc(48px + env(safe-area-inset-bottom, 0px))
+    calc(clamp(12px, 3vw, 20px) + env(safe-area-inset-left, 0px));
 }
 
 /* Hero Banner */
@@ -285,7 +293,11 @@ svg {
   width: 100%;
   max-width: 980px;
   margin: 0 auto;
-  padding: clamp(12px, 3vw, 24px) clamp(8px, 2.5vw, 20px) 48px;
+  padding:
+    clamp(12px, 3vw, 24px)
+    calc(clamp(8px, 2.5vw, 20px) + env(safe-area-inset-right, 0px))
+    calc(48px + env(safe-area-inset-bottom, 0px))
+    calc(clamp(8px, 2.5vw, 20px) + env(safe-area-inset-left, 0px));
 }
 
 .game-page-header {
@@ -366,7 +378,11 @@ svg {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(10px, 3vw, 20px);
+  padding:
+    calc(clamp(10px, 3vw, 20px) + env(safe-area-inset-top, 0px))
+    calc(clamp(10px, 3vw, 20px) + env(safe-area-inset-right, 0px))
+    calc(clamp(10px, 3vw, 20px) + env(safe-area-inset-bottom, 0px))
+    calc(clamp(10px, 3vw, 20px) + env(safe-area-inset-left, 0px));
   z-index: 2500;
   overflow-y: auto;
 }
@@ -611,4 +627,42 @@ svg {
 
 .ludo-pawn-home-pop {
   animation: ludoPawnHomePop 0.55s cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}
+
+/* Touch Swipe & App-Mode Helpers (desktop layout unchanged) */
+.swipe-board {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-dpad {
+  display: grid;
+}
+
+.swipe-hint {
+  display: none;
+}
+
+@media (pointer: coarse) and (hover: none) {
+  body {
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .touch-dpad {
+    display: none;
+  }
+
+  .swipe-hint {
+    display: block;
+  }
+}
+
+@media (display-mode: standalone) {
+  .pwa-install-btn {
+    display: none;
+  }
 }

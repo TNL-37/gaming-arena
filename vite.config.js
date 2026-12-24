@@ -16,8 +16,10 @@ export default defineConfig({
         description:
           '8 classic retro arcade games with coins, streaks, trophies, and online multiplayer.',
         theme_color: '#0b1021',
+        id: '/',
         background_color: '#0b1021',
         display: 'standalone',
+        display_override: ['standalone', 'minimal-ui'],
         orientation: 'any',
         scope: '/',
         start_url: '/',
@@ -46,7 +48,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/\.well-known\//],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {

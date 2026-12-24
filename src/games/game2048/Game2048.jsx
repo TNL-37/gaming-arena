@@ -39,7 +39,9 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
   const [highScore, setHighScore] = useState(() => loadHighScore());
   const [status, setStatus] = useState('PLAYING'); // PLAYING | WON | OVER
   const [keepPlaying, setKeepPlaying] = useState(false);
-  const touchStartRef = useRef(null);
+  const pointerIdRef = useRef(null);
+  const swipeOriginRef = useRef(null);
+  const swipeConsumedRef = useRef(false);
   const didConsumeInitialRef = useRef(false);
 
   // Consume the HomeHub entry ticket on first mount so mid-game RESTART charges properly
@@ -106,24 +108,51 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleMove]);
 
-  const onTouchStart = (e) => {
-    const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  const SWIPE_THRESHOLD_PX = 18;
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    pointerIdRef.current = e.pointerId;
+    swipeOriginRef.current = { x: e.clientX, y: e.clientY };
+    swipeConsumedRef.current = false;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore unsupported pointer capture
+    }
   };
 
-  const onTouchEnd = (e) => {
-    if (!touchStartRef.current) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - touchStartRef.current.x;
-    const dy = t.clientY - touchStartRef.current.y;
-    touchStartRef.current = null;
+  const onPointerMove = (e) => {
+    if (
+      pointerIdRef.current !== e.pointerId ||
+      !swipeOriginRef.current ||
+      swipeConsumedRef.current
+    ) {
+      return;
+    }
+    const dx = e.clientX - swipeOriginRef.current.x;
+    const dy = e.clientY - swipeOriginRef.current.y;
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX && Math.abs(dy) < SWIPE_THRESHOLD_PX) return;
 
-    if (Math.abs(dx) < 25 && Math.abs(dy) < 25) return;
+    swipeConsumedRef.current = true;
     if (Math.abs(dx) > Math.abs(dy)) {
       handleMove(dx > 0 ? 'right' : 'left');
     } else {
       handleMove(dy > 0 ? 'down' : 'up');
     }
+  };
+
+  const onPointerEnd = (e) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    pointerIdRef.current = null;
+    swipeOriginRef.current = null;
+    swipeConsumedRef.current = false;
   };
 
   return (
@@ -145,8 +174,11 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       <div
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
+        className="swipe-board"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
         style={{
           position: 'relative',
           display: 'grid',
@@ -196,7 +228,20 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
         RESTART
       </button>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 52px)', gap: '6px' }}>
+      <div
+        className="swipe-hint"
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: '8px',
+          color: '#94a3b8',
+          letterSpacing: '0.5px',
+          textAlign: 'center',
+        }}
+      >
+        SWIPE ON BOARD TO SLIDE
+      </div>
+
+      <div className="touch-dpad" style={{ gridTemplateColumns: 'repeat(3, 52px)', gap: '6px' }}>
         <div />
         <button
           className="pixel-tab"

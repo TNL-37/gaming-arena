@@ -4,7 +4,9 @@ import { GAMES } from '../data/games';
 import { playSound } from '../soundEngine';
 import FeedbackModal from '../components/modals/FeedbackModal';
 import FriendsModal from '../components/modals/FriendsModal';
+import InstallAppModal from '../components/modals/InstallAppModal';
 import { useSocial } from '../useFriendsAndPresence';
+import { usePwaInstall, shareGamingArena } from '../usePwaInstall';
 
 export default function HomeHub({
   coins,
@@ -21,10 +23,37 @@ export default function HomeHub({
   const [filter, setFilter] = useState('all');
   const [showFeedback, setShowFeedback] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
+  const [showInstall, setShowInstall] = useState(false);
+  const [shareStatus, setShareStatus] = useState('');
   const social = useSocial();
+  const pwa = usePwaInstall();
   const pendingFriendCount = social?.pendingRequestCount || 0;
   const navigate = useNavigate();
   const signInTimerRef = useRef(null);
+  const shareTimerRef = useRef(null);
+
+  const handleShareApp = async () => {
+    const result = await shareGamingArena();
+    if (result === 'copied') {
+      setShareStatus('COPIED');
+    } else if (result === 'failed') {
+      setShareStatus('ERROR');
+    } else {
+      return;
+    }
+    if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = setTimeout(() => {
+      shareTimerRef.current = null;
+      setShareStatus('');
+    }, 2400);
+  };
+
+  const shareLabel =
+    shareStatus === 'COPIED'
+      ? '\u2705 LINK COPIED'
+      : shareStatus === 'ERROR'
+        ? '\u26A0 COPY FAILED'
+        : '\u{1F4E4} SHARE';
 
   useEffect(() => {
     onRefreshActiveRooms?.();
@@ -35,6 +64,10 @@ export default function HomeHub({
       if (signInTimerRef.current) {
         clearTimeout(signInTimerRef.current);
         signInTimerRef.current = null;
+      }
+      if (shareTimerRef.current) {
+        clearTimeout(shareTimerRef.current);
+        shareTimerRef.current = null;
       }
     };
   }, []);
@@ -78,6 +111,24 @@ export default function HomeHub({
           marginBottom: '6px',
         }}
       >
+        <button
+          type="button"
+          className="pixel-tab pixel-tab-sm"
+          style={{ borderColor: '#a855f7', color: '#e9d5ff' }}
+          onClick={handleShareApp}
+        >
+          {shareLabel}
+        </button>
+        {!pwa.isStandalone && (
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm pwa-install-btn"
+            style={{ borderColor: '#facc15', color: '#facc15' }}
+            onClick={() => setShowInstall(true)}
+          >
+            {'\u{1F4F2}'} INSTALL APP
+          </button>
+        )}
         <button
           type="button"
           className="pixel-tab pixel-tab-sm"
@@ -321,6 +372,17 @@ export default function HomeHub({
           onSignIn={onSignIn}
           social={social}
           onClose={() => setShowFriends(false)}
+        />
+      )}
+      {showInstall && (
+        <InstallAppModal
+          canPromptInstall={pwa.canPromptInstall}
+          isIos={pwa.isIos}
+          isAndroid={pwa.isAndroid}
+          onPromptInstall={pwa.promptInstall}
+          onShare={handleShareApp}
+          shareLabel={shareLabel}
+          onClose={() => setShowInstall(false)}
         />
       )}
     </main>

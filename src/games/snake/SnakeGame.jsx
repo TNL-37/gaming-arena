@@ -76,7 +76,8 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
   const canvasRef = useRef(null);
   const dirRef = useRef({ x: 1, y: 0 });
   const nextDirRef = useRef({ x: 1, y: 0 });
-  const touchStartRef = useRef(null);
+  const pointerIdRef = useRef(null);
+  const swipeOriginRef = useRef(null);
 
   const [mode, setMode] = useState('MEDIUM');
   const [game, setGame] = useState(() => ({
@@ -297,24 +298,43 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
     });
   }, [game]);
 
-  const onTouchStart = (e) => {
-    const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  const SWIPE_STEP_PX = 16;
+
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    pointerIdRef.current = e.pointerId;
+    swipeOriginRef.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore unsupported pointer capture
+    }
   };
 
-  const onTouchEnd = (e) => {
-    if (!touchStartRef.current) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - touchStartRef.current.x;
-    const dy = t.clientY - touchStartRef.current.y;
-    touchStartRef.current = null;
+  const onPointerMove = (e) => {
+    if (pointerIdRef.current !== e.pointerId || !swipeOriginRef.current) return;
+    const dx = e.clientX - swipeOriginRef.current.x;
+    const dy = e.clientY - swipeOriginRef.current.y;
+    if (Math.abs(dx) < SWIPE_STEP_PX && Math.abs(dy) < SWIPE_STEP_PX) return;
 
-    if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
     if (Math.abs(dx) > Math.abs(dy)) {
       changeDirection(dx > 0 ? 1 : -1, 0);
     } else {
       changeDirection(0, dy > 0 ? 1 : -1);
     }
+    swipeOriginRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const onPointerEnd = (e) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    pointerIdRef.current = null;
+    swipeOriginRef.current = null;
   };
 
   return (
@@ -354,8 +374,11 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       <div
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
+        className="swipe-board"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
         style={{
           position: 'relative',
           width: '100%',
@@ -424,8 +447,21 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       </div>
 
       <div
+        className="swipe-hint"
         style={{
-          display: 'grid',
+          fontFamily: 'var(--font-pixel)',
+          fontSize: '8px',
+          color: '#94a3b8',
+          letterSpacing: '0.5px',
+          textAlign: 'center',
+        }}
+      >
+        SWIPE ON BOARD TO STEER
+      </div>
+
+      <div
+        className="touch-dpad"
+        style={{
           gridTemplateColumns: 'repeat(3, 56px)',
           gap: '6px',
           marginTop: '4px',
