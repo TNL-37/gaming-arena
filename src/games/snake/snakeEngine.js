@@ -3,6 +3,12 @@ export const CELL_SIZE = 20;
 export const BOARD_PX = GRID_SIZE * CELL_SIZE;
 export const INITIAL_SPEED = 130;
 
+export const SNAKE_MODES = {
+  EASY: { label: 'EASY', initialSpeed: 165, minSpeed: 95, step: 6 },
+  MEDIUM: { label: 'MEDIUM', initialSpeed: INITIAL_SPEED, minSpeed: 65, step: 8 },
+  HARD: { label: 'HARD', initialSpeed: 95, minSpeed: 48, step: 7 },
+};
+
 export const INITIAL_SNAKE = [
   { x: 10, y: 10 },
   { x: 9, y: 10 },
@@ -13,8 +19,9 @@ export function isOppositeDirection(a, b) {
   return a.x + b.x === 0 && a.y + b.y === 0;
 }
 
-export function getSpeedForScore(score) {
-  return Math.max(65, INITIAL_SPEED - Math.floor(score / 50) * 8);
+export function getSpeedForScore(score, mode = 'MEDIUM') {
+  const cfg = SNAKE_MODES[mode] || SNAKE_MODES.MEDIUM;
+  return Math.max(cfg.minSpeed, cfg.initialSpeed - Math.floor(score / 50) * cfg.step);
 }
 
 export function spawnFood(snake, rng = Math.random) {

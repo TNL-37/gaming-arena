@@ -19,6 +19,39 @@ const NUM_COLORS = {
   8: '#e2e8f0',
 };
 
+const BEST_TIMES_KEY = 'gaming_arena_minesweeper_best_times_v1';
+
+function loadBestTimes() {
+  const empty = { EASY: null, MEDIUM: null, HARD: null };
+  try {
+    const raw = localStorage.getItem(BEST_TIMES_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    for (const key of Object.keys(DIFFICULTIES)) {
+      const val = parsed[key];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        empty[key] = val;
+      }
+    }
+    return empty;
+  } catch {
+    return empty;
+  }
+}
+
+function saveBestTimes(times) {
+  try {
+    localStorage.setItem(BEST_TIMES_KEY, JSON.stringify(times));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+function formatBestTime(val) {
+  return val === null || val === undefined ? '--' : `${String(val).padStart(3, '0')}s`;
+}
+
 export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
   const [difficulty, setDifficulty] = useState('EASY');
   const { rows, cols, mines, cellPx } = DIFFICULTIES[difficulty];
@@ -28,8 +61,11 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
   const [status, setStatus] = useState('READY'); // READY | PLAYING | WON | LOST
   const [flagMode, setFlagMode] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [bestTimes, setBestTimes] = useState(() => loadBestTimes());
+  const [isNewBestTime, setIsNewBestTime] = useState(false);
 
   const hasTicketRef = useRef(false);
+  const currentBestTime = bestTimes[difficulty] ?? null;
 
   const boardMaxWidth = cols * cellPx + (cols - 1) * 2 + 16;
   const boardMinWidth = cols * 24 + (cols - 1) * 2 + 16;
@@ -43,6 +79,7 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
       setFirstClick(true);
       setStatus('READY');
       setSeconds(0);
+      setIsNewBestTime(false);
     },
     [difficulty]
   );
@@ -103,6 +140,15 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
     setGrid(updated);
 
     if (isBoardCleared(updated)) {
+      const prevBest = bestTimes[difficulty];
+      if (prevBest === null || seconds < prevBest) {
+        const nextBestTimes = { ...bestTimes, [difficulty]: seconds };
+        setBestTimes(nextBestTimes);
+        saveBestTimes(nextBestTimes);
+        setIsNewBestTime(true);
+      } else {
+        setIsNewBestTime(false);
+      }
       setStatus('WON');
       hasTicketRef.current = false;
       onMatchEnd?.(true);
@@ -134,14 +180,15 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '12px',
+          gap: '8px 12px',
           width: '100%',
           maxWidth: `${boardMaxWidth}px`,
           fontFamily: 'var(--font-pixel)',
-          fontSize: 'clamp(9px, 2.5vw, 11px)',
+          fontSize: 'clamp(8px, 2.2vw, 10px)',
         }}
       >
         <span style={{ color: '#f43f5e' }}>{'\u{1F4A3}'} {minesLeft}</span>
+        <span style={{ color: '#facc15' }}>BEST: {formatBestTime(currentBestTime)}</span>
         <span style={{ color: '#22d3ee' }}>{'\u23F1'} {String(seconds).padStart(3, '0')}s</span>
       </div>
 
@@ -237,8 +284,14 @@ export default function MinesweeperGame({ onMatchEnd, onConsumeTicket }) {
       {(status === 'WON' || status === 'LOST') && (
         <ResultModal
           type={status === 'WON' ? 'win' : 'lose'}
-          title={status === 'WON' ? 'FIELD CLEARED!' : 'BOOM! GAME OVER'}
-          subtitle={`TIME: ${seconds}s \u2022 MODE: ${difficulty}`}
+          title={
+            status === 'WON'
+              ? isNewBestTime
+                ? 'NEW BEST TIME!'
+                : 'FIELD CLEARED!'
+              : 'BOOM! GAME OVER'
+          }
+          subtitle={`TIME: ${seconds}s \u2022 BEST: ${formatBestTime(currentBestTime)} \u2022 MODE: ${difficulty}`}
           accentColor="#22d3ee"
           onPlayAgain={() => resetGame(difficulty)}
         />

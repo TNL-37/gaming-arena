@@ -572,3 +572,43 @@ svg {
 .ludo-pawn-movable {
   animation: ludoPawnPulse 0.72s ease-in-out infinite;
 }
+
+@keyframes ludoHomeRing {
+  0%   { transform: translate(-50%, -50%) scale(0.35); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(1.75); opacity: 0; }
+}
+
+.ludo-home-ring {
+  animation: ludoHomeRing 0.95s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+@keyframes ludoHomeSpark {
+  0%   { transform: translate(-50%, -50%) translate(0, 0) scale(0.45); opacity: 1; }
+  70%  { opacity: 1; }
+  100% { transform: translate(-50%, -50%) translate(var(--dx), var(--dy)) scale(1.1); opacity: 0; }
+}
+
+.ludo-home-spark {
+  animation: ludoHomeSpark 0.9s ease-out forwards;
+}
+
+@keyframes ludoHomeCallout {
+  0%   { transform: translate(-50%, -50%) scale(0.45); opacity: 0; }
+  18%  { transform: translate(-50%, -78%) scale(1.15); opacity: 1; }
+  75%  { transform: translate(-50%, -108%) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -138%) scale(0.95); opacity: 0; }
+}
+
+.ludo-home-callout {
+  animation: ludoHomeCallout 1.4s ease-out forwards;
+}
+
+@keyframes ludoPawnHomePop {
+  0%   { transform: translate(-50%, -50%) scale(0.2); }
+  55%  { transform: translate(-50%, -58%) scale(1.38); }
+  100% { transform: translate(-50%, -50%) scale(1); }
+}
+
+.ludo-pawn-home-pop {
+  animation: ludoPawnHomePop 0.55s cubic-bezier(0.2, 1.35, 0.35, 1) both;
+}

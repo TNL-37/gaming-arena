@@ -66,6 +66,187 @@ function getCellPawnSlot(count, idx) {
   };
 }
 
+const HOME_SPARK_OFFSETS = [
+  [0, -56],
+  [40, -40],
+  [56, 0],
+  [40, 40],
+  [0, 56],
+  [-40, 40],
+  [-56, 0],
+  [-40, -40],
+];
+
+function getHomePawnSlot(slotId, count, idx) {
+  let basePts;
+  let w = 20;
+  let h = 24;
+  if (count <= 1) {
+    basePts = [[15, 50]];
+    w = 20;
+    h = 24;
+  } else if (count === 2) {
+    basePts = [[15, 34], [15, 66]];
+    w = 18;
+    h = 22;
+  } else if (count === 3) {
+    basePts = [[13, 24], [17, 50], [13, 76]];
+    w = 16;
+    h = 20;
+  } else {
+    basePts = [[11, 21], [18, 39], [18, 61], [11, 79]];
+    w = 15;
+    h = 19;
+  }
+  const [bx, by] = basePts[Math.min(idx, basePts.length - 1)];
+  if (slotId === 0) return { left: bx, top: by, w, h };
+  if (slotId === 1) return { left: by, top: bx, w, h };
+  if (slotId === 2) return { left: 100 - bx, top: by, w, h };
+  return { left: by, top: 100 - bx, w, h };
+}
+
+function LudoHomeCenter({ homeTokensBySlot, homeBurst }) {
+  const burstColor = homeBurst?.color || '#facc15';
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: '40%',
+        top: '40%',
+        width: '20%',
+        height: '20%',
+        zIndex: homeBurst ? 25 : 8,
+        pointerEvents: 'none',
+        boxSizing: 'border-box',
+        border: '2px solid #0b1021',
+      }}
+    >
+      <svg
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'block',
+        }}
+      >
+        <polygon points="0,0 50,50 0,100" fill="#f43f5e" stroke="#0b1021" strokeWidth="1.5" />
+        <polygon points="0,0 100,0 50,50" fill="#22c55e" stroke="#0b1021" strokeWidth="1.5" />
+        <polygon points="100,0 100,100 50,50" fill="#facc15" stroke="#0b1021" strokeWidth="1.5" />
+        <polygon points="0,100 100,100 50,50" fill="#3b82f6" stroke="#0b1021" strokeWidth="1.5" />
+      </svg>
+
+      {[0, 1, 2, 3].map((slotId) => {
+        const list = homeTokensBySlot.get(slotId) || [];
+        return list.map((tok, idx) => {
+          const pos = getHomePawnSlot(slotId, list.length, idx);
+          const isNewHome =
+            Boolean(homeBurst) &&
+            homeBurst.slotId === slotId &&
+            homeBurst.tIdx === tok.tIdx;
+          return (
+            <div
+              key={`home-${tok.pIdx}-${tok.tIdx}`}
+              className={isNewHome ? 'ludo-pawn-home-pop' : undefined}
+              title={`${tok.name} pawn ${tok.tIdx + 1} (HOME)`}
+              aria-label={`${tok.name} token ${tok.tIdx + 1} home`}
+              style={{
+                position: 'absolute',
+                left: `${pos.left}%`,
+                top: `${pos.top}%`,
+                width: `${pos.w}%`,
+                height: `${pos.h}%`,
+                transform: 'translate(-50%, -50%)',
+                zIndex: isNewHome ? 5 : 2 + idx,
+              }}
+            >
+              <LudoPawnIcon color={tok.color} canMove={false} />
+            </div>
+          );
+        });
+      })}
+
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          transform: 'translate(-50%, -50%)',
+          zIndex: 4,
+          background: '#0b1021',
+          border: '1.5px solid #f8fafc',
+          borderRadius: '4px',
+          padding: '2px 4px',
+          fontFamily: 'var(--font-pixel)',
+          fontSize: 'clamp(5px, 1.5vw, 8px)',
+          lineHeight: 1,
+          color: '#f8fafc',
+          letterSpacing: '0.4px',
+          boxShadow: '0 2px 4px rgba(0,0,0,0.6)',
+        }}
+      >
+        HOME
+      </div>
+
+      {homeBurst && (
+        <div key={homeBurst.key} style={{ position: 'absolute', inset: 0, zIndex: 6 }}>
+          <div
+            className="ludo-home-ring"
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: '50%',
+              width: '100%',
+              height: '100%',
+              borderRadius: '50%',
+              border: `4px solid ${burstColor}`,
+              boxShadow: `0 0 18px ${burstColor}`,
+            }}
+          />
+          {HOME_SPARK_OFFSETS.map(([dx, dy], idx) => (
+            <span
+              key={idx}
+              className="ludo-home-spark"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                width: '9px',
+                height: '9px',
+                borderRadius: idx % 2 === 0 ? '50%' : '2px',
+                background: idx % 3 === 0 ? '#ffffff' : idx % 3 === 1 ? '#facc15' : burstColor,
+                boxShadow: `0 0 6px ${burstColor}`,
+                '--dx': `${dx}px`,
+                '--dy': `${dy}px`,
+              }}
+            />
+          ))}
+          <div
+            className="ludo-home-callout"
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: '28%',
+              whiteSpace: 'nowrap',
+              fontFamily: 'var(--font-pixel)',
+              fontSize: 'clamp(10px, 2.8vw, 13px)',
+              color: burstColor,
+              textShadow: '0 2px 0 #0b1021, 0 0 12px rgba(0,0,0,0.9)',
+              background: 'rgba(11, 16, 33, 0.88)',
+              border: `2px solid ${burstColor}`,
+              borderRadius: '4px',
+              padding: '4px 8px',
+            }}
+          >
+            {'\u2B50'} {homeBurst.label}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LudoPawnIcon({ color, canMove }) {
   return (
     <svg
@@ -279,8 +460,49 @@ export default function LudoGame({
   const diceDoneTimerRef = useRef(null);
   const localConsecutiveSixesRef = useRef(0);
   const autoMoveFiredKeyRef = useRef(null);
+  const [homeBurst, setHomeBurst] = useState(null);
+  const homeBurstTimerRef = useRef(null);
   const prevRollRoomCodeRef = useRef(hasInitialOnline ? initialRoom.code : null);
   const prevRollSeqRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.lastRollSeq) || 0 : 0);
+  const prevHomeCountsRef = useRef(
+    hasInitialOnline && Array.isArray(initialRoom?.players)
+      ? Object.fromEntries(
+          initialRoom.players.map((p) => [
+            Number(p?.slotId) || 0,
+            (Array.isArray(p?.tokens) ? p.tokens : []).filter((t) => t === 56).length,
+          ])
+        )
+      : {}
+  );
+  const prevTokensBySlotRef = useRef(
+    hasInitialOnline && Array.isArray(initialRoom?.players)
+      ? Object.fromEntries(
+          initialRoom.players.map((p) => [
+            Number(p?.slotId) || 0,
+            Array.isArray(p?.tokens) ? [...p.tokens] : [],
+          ])
+        )
+      : {}
+  );
+
+  const triggerHomeBurst = useCallback((color, label = 'HOME!', slotId = null, tIdx = null) => {
+    if (homeBurstTimerRef.current) clearTimeout(homeBurstTimerRef.current);
+    setHomeBurst({
+      key: `${Date.now()}-${Math.random()}`,
+      color: color || '#facc15',
+      label,
+      slotId,
+      tIdx,
+    });
+    homeBurstTimerRef.current = setTimeout(() => {
+      homeBurstTimerRef.current = null;
+      setHomeBurst(null);
+    }, 1500);
+  }, []);
+
+  useEffect(() => () => {
+    if (homeBurstTimerRef.current) clearTimeout(homeBurstTimerRef.current);
+  }, []);
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
   const prevMoveCountRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.moveCount) || 0 : 0);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
@@ -425,6 +647,34 @@ export default function LudoGame({
     const prev = prevStatusRef.current;
     const prevMoves = prevMoveCountRef.current;
     const nextMoves = Number(updated?.state?.moveCount) || 0;
+    const prevHomeCounts = prevHomeCountsRef.current;
+    const prevTokensBySlot = prevTokensBySlotRef.current;
+    const nextHomeCounts = {};
+    const nextTokensBySlot = {};
+    let enteredHomeToken = null;
+
+    if (Array.isArray(updated?.players)) {
+      updated.players.forEach((p) => {
+        const sId = Number(p?.slotId) || 0;
+        const toks = Array.isArray(p?.tokens) ? p.tokens : [];
+        const hCount = toks.filter((t) => t === 56).length;
+        nextHomeCounts[sId] = hCount;
+        nextTokensBySlot[sId] = [...toks];
+        const prevCount = prevHomeCounts[sId];
+        if (prev === 'playing' && typeof prevCount === 'number' && hCount > prevCount) {
+          const prevToks = prevTokensBySlot[sId] || [];
+          const tIdx = toks.findIndex((t, i) => t === 56 && prevToks[i] !== 56);
+          enteredHomeToken = {
+            slotId: sId,
+            tIdx: tIdx >= 0 ? tIdx : -1,
+            color: p?.color || PLAYER_SLOTS[sId]?.color || '#facc15',
+          };
+        }
+      });
+    }
+
+    prevHomeCountsRef.current = nextHomeCounts;
+    prevTokensBySlotRef.current = nextTokensBySlot;
     prevStatusRef.current = updated.status;
     prevMoveCountRef.current = nextMoves;
 
@@ -438,7 +688,15 @@ export default function LudoGame({
         onSyncWalletRef.current?.();
       } else if (nextMoves > prevMoves) {
         const banner = String(updated?.state?.eventBanner || '');
-        if (banner.startsWith('CUT!') || banner.startsWith('HOME!')) {
+        if (banner.startsWith('HOME!') || enteredHomeToken) {
+          playSound('capture');
+          triggerHomeBurst(
+            enteredHomeToken?.color || '#facc15',
+            'HOME!',
+            enteredHomeToken?.slotId ?? null,
+            enteredHomeToken?.tIdx ?? null
+          );
+        } else if (banner.startsWith('CUT!')) {
           playSound('capture');
         } else if (
           (updated?.state?.dice !== null && updated?.state?.dice !== undefined) ||
@@ -452,15 +710,29 @@ export default function LudoGame({
     } else if (updated.status === 'finished') {
       setMode('online');
       setPhase('OVER');
+      if (
+        prev === 'playing' &&
+        (enteredHomeToken || String(updated?.state?.eventBanner || '').startsWith('HOME!'))
+      ) {
+        playSound('capture');
+        triggerHomeBurst(
+          enteredHomeToken?.color || '#facc15',
+          'WINNER!',
+          enteredHomeToken?.slotId ?? null,
+          enteredHomeToken?.tIdx ?? null
+        );
+      }
       if (prev !== 'finished') onSyncWalletRef.current?.();
     } else if (updated.status === 'cancelled') {
       prevStatusRef.current = null;
       prevMoveCountRef.current = 0;
+      prevHomeCountsRef.current = {};
+      prevTokensBySlotRef.current = {};
       setOnlineRoom(null);
       onActiveRoomChangeRef.current?.(null);
       setPhase('ONLINE_LOBBY');
     }
-  }, []);
+  }, [triggerHomeBurst]);
 
   const callLudoServer = useCallback(
     async (payload) => {
@@ -774,8 +1046,10 @@ export default function LudoGame({
         setAnimating(false);
         setDice(null);
 
-        if (reachedHome) setEventBanner(`HOME! ${actor.name} SCORED A TOKEN`);
-        else if (captured) {
+        if (reachedHome) {
+          setEventBanner(`HOME! ${actor.name} SCORED A TOKEN`);
+          triggerHomeBurst(actor.color, won ? 'WINNER!' : 'HOME!', actor.slotId, tokenIdx);
+        } else if (captured) {
           setEventBanner(
             capturedCount > 1
               ? `CUT! ${actor.name} CAPTURED ${capturedCount} TOKENS (${capturedNames.join(', ')})`
@@ -785,6 +1059,7 @@ export default function LudoGame({
         else setEventBanner('');
 
         if (won) {
+          if (reachedHome) playSound('capture');
           localConsecutiveSixesRef.current = 0;
           setPhase('OVER');
           onMatchEnd?.(!actor.isBot);
@@ -798,7 +1073,7 @@ export default function LudoGame({
       }, seq.length * 110 + 90);
       timersRef.current.push(doneId);
     },
-    [onMatchEnd]
+    [onMatchEnd, triggerHomeBurst]
   );
 
   const handleRollDice = useCallback(async () => {
@@ -1100,9 +1375,16 @@ export default function LudoGame({
   }
 
   const tokensByCoord = new Map();
+  const homeTokensBySlot = new Map();
   activePlayers.forEach((p, pIdx) => {
     p.tokens.forEach((step, tIdx) => {
-      if (step === 56) return;
+      if (step === 56) {
+        const slotId = Number(p.slotId) || 0;
+        const hList = homeTokensBySlot.get(slotId) || [];
+        hList.push({ pIdx, slotId, tIdx, color: p.color, name: p.name });
+        homeTokensBySlot.set(slotId, hList);
+        return;
+      }
       const [r, c] = getTokenCoord(p.slotId, step, tIdx);
       const key = `${r}-${c}`;
       const list = tokensByCoord.get(key) || [];
@@ -1261,6 +1543,7 @@ export default function LudoGame({
           width: '100%',
           maxWidth: '480px',
           aspectRatio: '1 / 1',
+          position: 'relative',
           background: '#0b1021',
           border: `4px solid ${isOnline ? '#22d3ee' : '#3b82f6'}`,
           boxShadow: '0 8px 0 rgba(0,0,0,0.55)',
@@ -1282,7 +1565,7 @@ export default function LudoGame({
             else if (r < 6 && c > 8) bg = '#22c55e33';
             else if (r > 8 && c > 8) bg = '#facc1533';
             else if (r > 8 && c < 6) bg = '#3b82f633';
-            else if (inCenter) bg = '#1e293b';
+            else if (inCenter) bg = 'transparent';
             else if (r === 7 && c >= 1 && c <= 5) bg = '#f43f5eb3';
             else if (c === 7 && r >= 1 && r <= 5) bg = '#22c55eb3';
             else if (r === 7 && c >= 9 && c <= 13) bg = '#facc15b3';
@@ -1295,7 +1578,7 @@ export default function LudoGame({
               <div
                 key={key}
                 style={{
-                  border: inYard ? 'none' : '1px solid rgba(148,163,184,0.2)',
+                  border: inYard || inCenter ? 'none' : '1px solid rgba(148,163,184,0.2)',
                   background: bg,
                   position: 'relative',
                   display: 'flex',
@@ -1359,6 +1642,7 @@ export default function LudoGame({
             );
           })
         )}
+        <LudoHomeCenter homeTokensBySlot={homeTokensBySlot} homeBurst={homeBurst} />
       </div>
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>

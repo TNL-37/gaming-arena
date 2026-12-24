@@ -6,20 +6,70 @@ import {
   CELL_SIZE,
   BOARD_PX,
   INITIAL_SNAKE,
+  SNAKE_MODES,
   isOppositeDirection,
   getSpeedForScore,
   spawnFood,
   stepSnake,
 } from './snakeEngine';
 
-const HIGH_SCORE_KEY = 'gaming_arena_snake_highscore';
+const LEGACY_HIGH_SCORE_KEY = 'gaming_arena_snake_highscore';
+const BEST_SCORES_KEY = 'gaming_arena_snake_best_scores_v1';
+const BEST_TIMES_KEY = 'gaming_arena_snake_best_times_v1';
 
-function loadHighScore() {
+function loadBestScores() {
+  const empty = { EASY: 0, MEDIUM: 0, HARD: 0 };
   try {
-    return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
+    const raw = localStorage.getItem(BEST_SCORES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        for (const key of Object.keys(SNAKE_MODES)) {
+          const val = Number(parsed[key]);
+          if (Number.isFinite(val) && val >= 0) empty[key] = val;
+        }
+        return empty;
+      }
+    }
+    const legacy = Number(localStorage.getItem(LEGACY_HIGH_SCORE_KEY));
+    if (Number.isFinite(legacy) && legacy > 0) {
+      empty.MEDIUM = legacy;
+    }
+    return empty;
   } catch {
-    return 0;
+    return empty;
   }
+}
+
+function loadBestTimes() {
+  const empty = { EASY: null, MEDIUM: null, HARD: null };
+  try {
+    const raw = localStorage.getItem(BEST_TIMES_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return empty;
+    for (const key of Object.keys(SNAKE_MODES)) {
+      const val = parsed[key];
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        empty[key] = val;
+      }
+    }
+    return empty;
+  } catch {
+    return empty;
+  }
+}
+
+function saveBestMap(key, map) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+function formatBestTime(val) {
+  return val === null || val === undefined ? '--' : `${String(val).padStart(3, '0')}s`;
 }
 
 export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
@@ -28,23 +78,71 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
   const nextDirRef = useRef({ x: 1, y: 0 });
   const touchStartRef = useRef(null);
 
+  const [mode, setMode] = useState('MEDIUM');
   const [game, setGame] = useState(() => ({
     snake: INITIAL_SNAKE,
     food: spawnFood(INITIAL_SNAKE),
     score: 0,
   }));
-  const [highScore, setHighScore] = useState(() => loadHighScore());
+  const [bestScores, setBestScores] = useState(() => loadBestScores());
+  const [bestTimes, setBestTimes] = useState(() => loadBestTimes());
+  const [seconds, setSeconds] = useState(0);
   const [isNewBest, setIsNewBest] = useState(false);
+  const [isNewBestTime, setIsNewBestTime] = useState(false);
   const [status, setStatus] = useState('READY'); // READY | PLAYING | PAUSED | OVER
 
+  const modeRef = useRef(mode);
   const gameRef = useRef(game);
-  const highScoreRef = useRef(highScore);
+  const bestScoresRef = useRef(bestScores);
+  const bestTimesRef = useRef(bestTimes);
+  const secondsRef = useRef(0);
   const isNewBestRef = useRef(false);
+  const isNewBestTimeRef = useRef(false);
   const statusRef = useRef(status);
+
+  const highScore = bestScores[mode] || 0;
+  const currentBestTime = bestTimes[mode] ?? null;
 
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+
+  useEffect(() => {
+    secondsRef.current = seconds;
+  }, [seconds]);
+
+  useEffect(() => {
+    if (status !== 'PLAYING') return;
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [status]);
+
+  const selectMode = useCallback((nextMode) => {
+    if (!SNAKE_MODES[nextMode]) return;
+    dirRef.current = { x: 1, y: 0 };
+    nextDirRef.current = { x: 1, y: 0 };
+    const fresh = {
+      snake: INITIAL_SNAKE,
+      food: spawnFood(INITIAL_SNAKE),
+      score: 0,
+    };
+    modeRef.current = nextMode;
+    gameRef.current = fresh;
+    secondsRef.current = 0;
+    isNewBestRef.current = false;
+    isNewBestTimeRef.current = false;
+    statusRef.current = 'READY';
+    setMode(nextMode);
+    setGame(fresh);
+    setSeconds(0);
+    setIsNewBest(false);
+    setIsNewBestTime(false);
+    setStatus('READY');
+  }, []);
 
   const resetGame = useCallback(() => {
     if (onConsumeTicket && !onConsumeTicket('default')) return;
@@ -56,10 +154,14 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       score: 0,
     };
     gameRef.current = fresh;
+    secondsRef.current = 0;
     isNewBestRef.current = false;
+    isNewBestTimeRef.current = false;
     statusRef.current = 'PLAYING';
     setGame(fresh);
+    setSeconds(0);
     setIsNewBest(false);
+    setIsNewBestTime(false);
     setStatus('PLAYING');
   }, [onConsumeTicket]);
 
@@ -70,8 +172,12 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       if (isOppositeDirection(dirRef.current, candidate)) return;
       if (statusRef.current === 'READY') {
         if (onConsumeTicket && !onConsumeTicket('default')) return;
+        secondsRef.current = 0;
         isNewBestRef.current = false;
+        isNewBestTimeRef.current = false;
+        setSeconds(0);
         setIsNewBest(false);
+        setIsNewBestTime(false);
         statusRef.current = 'PLAYING';
         setStatus('PLAYING');
       }
@@ -102,31 +208,40 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
   useEffect(() => {
     if (status !== 'PLAYING') return;
 
-    const speed = getSpeedForScore(game.score);
+    const speed = getSpeedForScore(game.score, mode);
     const interval = setInterval(() => {
       const dir = nextDirRef.current;
       dirRef.current = dir;
+      const curMode = modeRef.current;
 
       const result = stepSnake(gameRef.current, dir);
-      if (result.gameOver) {
-        statusRef.current = 'OVER';
-        setStatus('OVER');
-        const finalScore = result.score ?? gameRef.current.score; onMatchEnd?.(finalScore >= 100, finalScore);
-        return;
-      }
       if (result.ateFood) {
         playSound('capture');
       }
-      if (result.ateFood && result.score > highScoreRef.current) {
-        highScoreRef.current = result.score;
+      if (result.ateFood && result.score > (bestScoresRef.current[curMode] || 0)) {
+        const nextBestScores = { ...bestScoresRef.current, [curMode]: result.score };
+        bestScoresRef.current = nextBestScores;
         isNewBestRef.current = true;
-        setHighScore(result.score);
+        setBestScores(nextBestScores);
         setIsNewBest(true);
-        try {
-          localStorage.setItem(HIGH_SCORE_KEY, String(result.score));
-        } catch {
-          // Ignore storage errors
+        saveBestMap(BEST_SCORES_KEY, nextBestScores);
+      }
+      if (result.gameOver) {
+        statusRef.current = 'OVER';
+        const finalScore = result.score ?? gameRef.current.score;
+        const finalSeconds = secondsRef.current;
+        const prevBestTime = bestTimesRef.current[curMode];
+        if (finalSeconds > 0 && (prevBestTime === null || finalSeconds > prevBestTime)) {
+          const nextBestTimes = { ...bestTimesRef.current, [curMode]: finalSeconds };
+          bestTimesRef.current = nextBestTimes;
+          isNewBestTimeRef.current = true;
+          setBestTimes(nextBestTimes);
+          setIsNewBestTime(true);
+          saveBestMap(BEST_TIMES_KEY, nextBestTimes);
         }
+        setStatus('OVER');
+        onMatchEnd?.(finalScore >= 100, finalScore);
+        return;
       }
       const nextGame = {
         snake: result.snake,
@@ -138,7 +253,7 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
     }, speed);
 
     return () => clearInterval(interval);
-  }, [status, game.score, onMatchEnd]);
+  }, [status, game.score, mode, onMatchEnd]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -204,20 +319,38 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        {Object.keys(SNAKE_MODES).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className={`pixel-tab ${mode === key ? 'active' : ''}`}
+            onClick={() => selectMode(key)}
+          >
+            {key}
+          </button>
+        ))}
+      </div>
+
       <div
         style={{
           display: 'flex',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '8px',
+          flexDirection: 'column',
+          gap: '6px',
           width: '100%',
           maxWidth: `${BOARD_PX + 8}px`,
           fontFamily: 'var(--font-pixel)',
-          fontSize: 'clamp(9px, 2.5vw, 11px)',
+          fontSize: 'clamp(8px, 2.2vw, 10px)',
         }}
       >
-        <span style={{ color: '#facc15' }}>SCORE: {game.score}</span>
-        <span style={{ color: '#22d3ee' }}>BEST: {highScore}</span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <span style={{ color: '#facc15' }}>SCORE: {game.score}</span>
+          <span style={{ color: '#22d3ee' }}>BEST: {highScore}</span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <span style={{ color: '#a855f7' }}>{'\u23F1'} TIME: {String(seconds).padStart(3, '0')}s</span>
+          <span style={{ color: '#22c55e' }}>BEST TIME: {formatBestTime(currentBestTime)}</span>
+        </div>
       </div>
 
       <div
@@ -337,8 +470,8 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       {status === 'OVER' && (
         <ResultModal
           type={isNewBest || game.score >= 100 ? 'win' : 'lose'}
-          title={isNewBest ? 'NEW HIGH SCORE!' : 'GAME OVER'}
-          subtitle={`SCORE: ${game.score} \u2022 BEST: ${highScore}`}
+          title={isNewBest ? 'NEW HIGH SCORE!' : isNewBestTime ? 'NEW BEST TIME!' : 'GAME OVER'}
+          subtitle={`MODE: ${mode} \u2022 SCORE: ${game.score} (BEST ${highScore}) \u2022 TIME: ${seconds}s (BEST ${formatBestTime(currentBestTime)})`}
           accentColor="#facc15"
           onPlayAgain={resetGame}
         />
