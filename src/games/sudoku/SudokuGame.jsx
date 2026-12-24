@@ -1,3 +1,4 @@
+import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
@@ -12,6 +13,7 @@ import {
 const DAILY_STREAK_KEY = 'gaming_arena_daily_sudoku_v1';
 
 function loadDailyMeta() {
+  if (isGuestStorageMode()) return { streak: 0, lastCompleted: null };
   try {
     const raw = localStorage.getItem(DAILY_STREAK_KEY);
     if (!raw) return { streak: 0, lastCompleted: null };
@@ -36,7 +38,7 @@ function recordDailyWin(todayKey) {
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
   try {
-    localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
+    if (!isGuestStorageMode()) localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
   } catch {
     // Ignore storage errors
   }

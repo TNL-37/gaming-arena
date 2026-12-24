@@ -51,6 +51,7 @@ export default function OnlineLobby({
   formatRoomMeta = null,
   renderWaitingMeta = null,
   privateOnly = false,
+  isGuest = false,
 }) {
   const [publicRooms, setPublicRooms] = useState([]);
   const [joinCode, setJoinCode] = useState('');
@@ -516,7 +517,7 @@ export default function OnlineLobby({
             </button>
           )}
         </div>
-        {social && (
+        {social && !isGuest && (
           <div
             style={{
               width: '100%',
@@ -624,13 +625,15 @@ export default function OnlineLobby({
         {error && (
           <div style={{ color: '#fecdd3', fontSize: '17px' }}>{error}</div>
         )}
-        <RoomChat
-          key={activeRoom.code}
-          roomCode={activeRoom.code}
-          currentUserId={currentUserId}
-          accentColor={accentColor}
-          onSyncWallet={onSyncWallet}
-        />
+        {!isGuest && (
+          <RoomChat
+            key={activeRoom.code}
+            roomCode={activeRoom.code}
+            currentUserId={currentUserId}
+            accentColor={accentColor}
+            onSyncWallet={onSyncWallet}
+          />
+        )}
       </div>
     );
   }

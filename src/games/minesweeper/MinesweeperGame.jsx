@@ -1,3 +1,4 @@
+import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
@@ -23,6 +24,7 @@ const BEST_TIMES_KEY = 'gaming_arena_minesweeper_best_times_v1';
 
 function loadBestTimes() {
   const empty = { EASY: null, MEDIUM: null, HARD: null };
+  if (isGuestStorageMode()) return empty;
   try {
     const raw = localStorage.getItem(BEST_TIMES_KEY);
     if (!raw) return empty;
@@ -41,6 +43,7 @@ function loadBestTimes() {
 }
 
 function saveBestTimes(times) {
+  if (isGuestStorageMode()) return;
   try {
     localStorage.setItem(BEST_TIMES_KEY, JSON.stringify(times));
   } catch {

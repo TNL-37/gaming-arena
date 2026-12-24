@@ -72,6 +72,7 @@ export default function ChessGame({
   initialRoom = null,
   onActiveRoomChange,
   onSyncWallet,
+  isGuest = false,
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
@@ -160,7 +161,7 @@ export default function ChessGame({
   }, [onSyncWallet]);
 
   const refreshChessRatings = useCallback(async () => {
-    if (!supabase || !isSupabaseConfigured || !currentUserId) return;
+    if (!supabase || !isSupabaseConfigured || !currentUserId || isGuest) return;
     try {
       const { data, error } = await supabase.rpc('get_my_chess_ratings');
       if (!error && data?.ok && data.ratings) {
@@ -173,7 +174,7 @@ export default function ChessGame({
     } catch {
       // Ignore ratings fetch failure gracefully
     }
-  }, [currentUserId]);
+  }, [currentUserId, isGuest]);
 
   useEffect(() => {
     if (mode === 'online') return;
@@ -192,7 +193,7 @@ export default function ChessGame({
   }, [propUserId]);
 
   useEffect(() => {
-    if (!supabase || !isSupabaseConfigured || !currentUserId) return undefined;
+    if (!supabase || !isSupabaseConfigured || !currentUserId || isGuest) return undefined;
     let cancelled = false;
     supabase
       .rpc('get_my_chess_ratings')
@@ -211,7 +212,7 @@ export default function ChessGame({
     return () => {
       cancelled = true;
     };
-  }, [currentUserId]);
+  }, [currentUserId, isGuest]);
 
   const applyOnlineRoom = useCallback(
     (updated) => {
@@ -592,7 +593,7 @@ export default function ChessGame({
                 }}
                 onClick={() => setTimeControl(TIME_CONTROLS_BY_CATEGORY[cat.id][0])}
               >
-                {cat.label} ({catRating})
+                {isGuest ? cat.label : `${cat.label} (${catRating})`}
               </button>
             );
           })}
@@ -638,6 +639,7 @@ export default function ChessGame({
         }}
         onCallServer={callChessServer}
         onSyncWallet={onSyncWallet}
+        isGuest={isGuest}
         onBack={() => {
           prevStatusRef.current = null;
           prevPlyRef.current = 0;
@@ -710,7 +712,7 @@ export default function ChessGame({
             }}
           >
             <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#22d3ee' }}>
-              TIME CONTROL &amp; YOUR ELO
+              {isGuest ? 'TIME CONTROL' : 'TIME CONTROL & YOUR ELO'}
             </div>
             {renderTimeControlPicker()}
           </div>
@@ -1220,7 +1222,7 @@ export default function ChessGame({
           }}
         />
       )}
-      {isOnline && onlineRoomCode && (
+      {isOnline && onlineRoomCode && !isGuest && (
         <RoomChat
           key={onlineRoomCode}
           roomCode={onlineRoomCode}

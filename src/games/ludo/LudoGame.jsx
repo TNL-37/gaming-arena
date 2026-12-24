@@ -368,6 +368,7 @@ export default function LudoGame({
   onConsumeTicket,
   entryCost = 200,
   currentUserId: propUserId = null,
+  isGuest = false,
   initialRoom = null,
   onActiveRoomChange,
   onSyncWallet,
@@ -1249,6 +1250,8 @@ export default function LudoGame({
         onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callLudoServer}
         onSyncWallet={onSyncWallet}
+        privateOnly={isGuest}
+        isGuest={isGuest}
         onBack={() => {
           prevStatusRef.current = null;
           setOnlineRoom(null);
@@ -1726,7 +1729,7 @@ export default function LudoGame({
           }}
         />
       )}
-      {isOnline && onlineRoomCode && (
+      {isOnline && onlineRoomCode && !isGuest && (
         <RoomChat
           key={onlineRoomCode}
           roomCode={onlineRoomCode}

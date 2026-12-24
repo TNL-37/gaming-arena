@@ -2,8 +2,9 @@ import { useState, useRef, useCallback, useEffect, useSyncExternalStore, lazy, S
 import { BrowserRouter, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCoinWallet } from './useCoinWallet';
 import { useAuth } from './useAuth';
-import { setSoundMuted, setMusicVolume, setSfxVolume, getSoundSnapshot, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
+import { setSoundMuted, setMusicVolume, setSfxVolume, setSoundEphemeral, getSoundSnapshot, subscribeSoundState, playSound, unlockAudio } from './soundEngine';
 import { supabase } from './supabaseClient';
+import { setGuestStorageMode } from './localMatchStorage';
 import {
   MAX_COINS,
   HARD_MAX_COINS,
@@ -13,6 +14,7 @@ import {
 import { GAMES } from './data/games';
 import ChangeUsernameModal from './components/modals/ChangeUsernameModal';
 import UsernameModal from './components/modals/UsernameModal';
+import SignInModal from './components/modals/SignInModal';
 import HowCoinsModal from './components/modals/HowCoinsModal';
 import LeaderboardModal from './components/modals/LeaderboardModal';
 import HomeHub from './pages/HomeHub';
@@ -208,12 +210,11 @@ export default function App() {
   const [roomsByOwner, setRoomsByOwner] = useState({ ownerId: null, rooms: {} });
   const lastRefillSyncRef = useRef(0);
 
-  const localWallet = useCoinWallet();
-
   const {
     isSupabaseConfigured: cloudConfigured,
     user,
     profile,
+    isGuest,
     isAdmin,
     isBanned,
     bannedInfo,
@@ -227,6 +228,7 @@ export default function App() {
     clearDailyBonusNotice,
     retryProfileLoad,
     signInWithGoogle,
+    signInAsGuest,
     signOut,
     createProfile,
     syncCloudWallet,
@@ -235,7 +237,16 @@ export default function App() {
     needsUsername,
   } = useAuth();
 
+  const localWallet = useCoinWallet({ paused: isGuest });
+
+  useEffect(() => {
+    setGuestStorageMode(isGuest);
+    setSoundEphemeral(isGuest);
+  }, [isGuest]);
+
   const [showRenameModal, setShowRenameModal] = useState(false);
+  const [showSignInModal, setShowSignInModal] = useState(false);
+  const openSignInModal = useCallback(() => setShowSignInModal(true), []);
   const [showAudioMenu, setShowAudioMenu] = useState(false);
   const audioMenuRef = useRef(null);
   const audioState = useSyncExternalStore(
@@ -437,7 +448,7 @@ export default function App() {
     : estimatedServerNow;
 
   useEffect(() => {
-    if (!isCloudMode || !profile) return;
+    if (!isCloudMode || !profile || isGuest) return;
     if (profile.coins >= MAX_COINS) return;
     if (estimatedServerNow - cloudLastRefillMs >= REFILL_INTERVAL_MS) {
       if (Date.now() - lastRefillSyncRef.current > 5000) {
@@ -445,19 +456,21 @@ export default function App() {
         syncCloudWallet();
       }
     }
-  }, [isCloudMode, profile, estimatedServerNow, cloudLastRefillMs, syncCloudWallet]);
+  }, [isCloudMode, profile, isGuest, estimatedServerNow, cloudLastRefillMs, syncCloudWallet]);
 
   const coins = isCloudMode ? profile.coins : localWallet.coins;
-  const maxCoins = HARD_MAX_COINS;
-  const streak = isCloudMode ? profile.streak : localWallet.streak;
-  const bestStreak = isCloudMode ? profile.best_streak : localWallet.bestStreak;
-  const loginStreak = isCloudMode ? (profile.login_streak ?? 0) : 0;
-  const bestLoginStreak = isCloudMode ? (profile.best_login_streak ?? 0) : 0;
+  const maxCoins = isGuest ? 500 : HARD_MAX_COINS;
+  const streak = isCloudMode ? (isGuest ? 0 : profile.streak) : localWallet.streak;
+  const bestStreak = isCloudMode ? (isGuest ? 0 : profile.best_streak) : localWallet.bestStreak;
+  const loginStreak = isCloudMode && !isGuest ? (profile.login_streak ?? 0) : 0;
+  const bestLoginStreak = isCloudMode && !isGuest ? (profile.best_login_streak ?? 0) : 0;
   const nextRefillText = isCloudMode
-    ? formatNextRefillText(
-        { coins: profile.coins, lastRefillAt: cloudLastRefillMs },
-        estimatedServerNow
-      )
+    ? isGuest
+      ? 'NO REFILL'
+      : formatNextRefillText(
+          { coins: profile.coins, lastRefillAt: cloudLastRefillMs },
+          estimatedServerNow
+        )
     : localWallet.nextRefillText;
 
   let lockState = 'ready';
@@ -466,7 +479,7 @@ export default function App() {
     else if (!user) lockState = 'signed_out';
     else if (isBanned) lockState = 'banned';
     else if (profileLoadError) lockState = 'profile_error';
-    else if (!profile) lockState = 'needs_username';
+    else if (!profile) lockState = isGuest ? 'loading' : 'needs_username';
   }
 
   const renderTopbarRight = () => {
@@ -483,10 +496,10 @@ export default function App() {
         <button
           type="button"
           className="pixel-tab pixel-tab-sm"
-          onClick={signInWithGoogle}
+          onClick={openSignInModal}
           style={{ borderColor: '#facc15', color: '#facc15' }}
         >
-          SIGN IN WITH GOOGLE
+          SIGN IN
         </button>
       );
     }
@@ -503,20 +516,29 @@ export default function App() {
               ADMIN
             </Link>
           )}
-          <button
-            type="button"
-            className="topbar-badge"
-            onClick={() => setShowRenameModal(true)}
-            style={{
-              borderColor: '#22c55e',
-              color: '#bbf7d0',
-              background: 'transparent',
-              cursor: 'pointer',
-              font: 'inherit',
-            }}
-          >
-            @{profile.username}
-          </button>
+          {isGuest ? (
+            <span
+              className="topbar-badge"
+              style={{ borderColor: '#facc15', color: '#fef08a' }}
+            >
+              Guest
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="topbar-badge"
+              onClick={() => setShowRenameModal(true)}
+              style={{
+                borderColor: '#22c55e',
+                color: '#bbf7d0',
+                background: 'transparent',
+                cursor: 'pointer',
+                font: 'inherit',
+              }}
+            >
+              @{profile.username}
+            </button>
+          )}
           <button
             type="button"
             className="pixel-tab pixel-tab-sm"
@@ -576,7 +598,7 @@ export default function App() {
     <BrowserRouter>
       <SocialShell
         userId={userId}
-        enabled={lockState === 'ready'}
+        enabled={lockState === 'ready' && !isGuest}
         onRoomChange={handleActiveRoomChange}
         onSyncWallet={syncCloudWallet}
         onSameGameInviteJoined={() => setInviteJoinTick((n) => n + 1)}
@@ -836,6 +858,14 @@ export default function App() {
         </div>
       )}
 
+      {showSignInModal && !user && (
+        <SignInModal
+          onGoogleSignIn={signInWithGoogle}
+          onGuestSignIn={signInAsGuest}
+          onClose={() => setShowSignInModal(false)}
+        />
+      )}
+
       {needsUsername && (
         <UsernameModal
           onCreateProfile={handleCreateProfile}
@@ -843,7 +873,7 @@ export default function App() {
         />
       )}
 
-      {showRenameModal && profile && (
+      {showRenameModal && profile && !isGuest && (
         <ChangeUsernameModal
           currentUsername={profile.username}
           coins={profile.coins}
@@ -869,6 +899,7 @@ export default function App() {
       {showLeaderboard && (
         <LeaderboardModal
           currentUserId={userId}
+          isGuest={isGuest}
           onOpenRules={() => {
             setShowLeaderboard(false);
             setShowCoinsGuide(true);
@@ -887,7 +918,8 @@ export default function App() {
               bannedInfo={bannedInfo}
               activeRooms={activeRooms}
               onRefreshActiveRooms={refreshActiveRooms}
-              onSignIn={signInWithGoogle}
+              isGuest={isGuest}
+              onSignIn={openSignInModal}
               onSignOut={signOut}
               onRetryProfile={retryProfileLoad}
               onOpenCoinsGuide={() => setShowCoinsGuide(true)}
@@ -947,7 +979,8 @@ export default function App() {
                 onRecordLocalLoss={localWallet.recordLoss}
                 lockState={lockState}
                 bannedInfo={bannedInfo}
-                onSignIn={signInWithGoogle}
+                isGuest={isGuest}
+                onSignIn={openSignInModal}
                 onRetryProfile={retryProfileLoad}
                 onSignOut={signOut}
               />

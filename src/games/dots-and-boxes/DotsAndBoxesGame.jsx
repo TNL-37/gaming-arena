@@ -23,6 +23,7 @@ export default function DotsAndBoxesGame({
   initialRoom = null,
   onActiveRoomChange,
   onSyncWallet,
+  isGuest = false,
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
@@ -440,6 +441,8 @@ export default function DotsAndBoxesGame({
         onRoomChange={(room) => applyOnlineRoom(room)}
         onCallServer={callDotsServer}
         onSyncWallet={onSyncWallet}
+        privateOnly={isGuest}
+        isGuest={isGuest}
         onBack={() => {
           prevStatusRef.current = null;
           setOnlineRoom(null);
@@ -987,7 +990,7 @@ export default function DotsAndBoxesGame({
           }}
         />
       )}
-      {isOnline && onlineRoomCode && (
+      {isOnline && onlineRoomCode && !isGuest && (
         <RoomChat
           key={onlineRoomCode}
           roomCode={onlineRoomCode}

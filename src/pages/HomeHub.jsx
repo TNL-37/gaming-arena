@@ -19,6 +19,7 @@ export default function HomeHub({
   onRetryProfile,
   onOpenCoinsGuide,
   onOpenLeaderboard,
+  isGuest = false,
 }) {
   const [filter, setFilter] = useState('all');
   const [showFeedback, setShowFeedback] = useState(false);
@@ -129,25 +130,29 @@ export default function HomeHub({
             {'\u{1F4F2}'} INSTALL APP
           </button>
         )}
-        <button
-          type="button"
-          className="pixel-tab pixel-tab-sm"
-          style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
-          onClick={() => setShowFeedback(true)}
-        >
-          {'\u{1F4E9}'} FEEDBACK
-        </button>
-        <button
-          type="button"
-          className="pixel-tab pixel-tab-sm"
-          style={{
-            borderColor: pendingFriendCount > 0 ? '#facc15' : '#22c55e',
-            color: pendingFriendCount > 0 ? '#facc15' : '#86efac',
-          }}
-          onClick={() => setShowFriends(true)}
-        >
-          {'\u{1F465}'} FRIENDS{pendingFriendCount > 0 ? ` (${pendingFriendCount})` : ''}
-        </button>
+        {!isGuest && (
+          <>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+              onClick={() => setShowFeedback(true)}
+            >
+              {'\u{1F4E9}'} FEEDBACK
+            </button>
+            <button
+              type="button"
+              className="pixel-tab pixel-tab-sm"
+              style={{
+                borderColor: pendingFriendCount > 0 ? '#facc15' : '#22c55e',
+                color: pendingFriendCount > 0 ? '#facc15' : '#86efac',
+              }}
+              onClick={() => setShowFriends(true)}
+            >
+              {'\u{1F465}'} FRIENDS{pendingFriendCount > 0 ? ` (${pendingFriendCount})` : ''}
+            </button>
+          </>
+        )}
       </div>
       <header className="hero-banner">
         <img
@@ -175,8 +180,27 @@ export default function HomeHub({
               onClick={onSignIn}
               style={{ borderColor: '#facc15', color: '#facc15' }}
             >
-              {'\u{1F512}'} SIGN IN WITH GOOGLE TO PLAY
+              {'\u{1F512}'} SIGN IN TO PLAY
             </button>
+          </div>
+        )}
+        {lockState === 'ready' && isGuest && (
+          <div
+            style={{
+              marginTop: '14px',
+              padding: '8px 12px',
+              border: '2px solid #facc15',
+              background: '#0b1021',
+              color: '#fef08a',
+              fontFamily: 'var(--font-pixel)',
+              fontSize: '8px',
+              lineHeight: 1.6,
+              maxWidth: '580px',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+            }}
+          >
+            GUEST MODE {'\u2022'} 500 COINS (NO REFILL) {'\u2022'} NO TROPHIES, CHAT, OR LEADERBOARD {'\u2022'} PRIVATE ONLINE ROOMS ONLY
           </div>
         )}
         {lockState === 'banned' && (

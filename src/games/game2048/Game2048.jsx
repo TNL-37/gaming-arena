@@ -1,3 +1,4 @@
+import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
@@ -26,6 +27,7 @@ const TILE_COLORS = {
 };
 
 function loadHighScore() {
+  if (isGuestStorageMode()) return 0;
   try {
     return Number(localStorage.getItem(HIGH_SCORE_KEY)) || 0;
   } catch {
@@ -75,7 +77,7 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
       if (nextScore > highScore) {
         setHighScore(nextScore);
         try {
-          localStorage.setItem(HIGH_SCORE_KEY, String(nextScore));
+          if (!isGuestStorageMode()) localStorage.setItem(HIGH_SCORE_KEY, String(nextScore));
         } catch {
           // Ignore storage errors
         }

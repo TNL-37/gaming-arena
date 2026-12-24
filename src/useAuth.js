@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { supabase, isSupabaseConfigured, setGuestAuthStorage, clearGuestAuthStorage } from './supabaseClient';
+import { setGuestStorageMode } from './localMatchStorage';
+import { setSoundEphemeral } from './soundEngine';
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 
@@ -15,6 +17,8 @@ function mapSessionError(code, fallback) {
   if (code === 'invalid_mode') return 'Invalid game mode selected. Refresh and try again.';
   if (code === 'invalid_game') return 'Unknown game selected.';
   if (code === 'profile_not_found') return 'Player profile not found. Please pick a username.';
+  if (code === 'guest_not_allowed') return 'This feature requires a Google account.';
+  if (code === 'guest_private_only') return 'Guests can only play in private online rooms.';
   return fallback;
 }
 
@@ -34,6 +38,7 @@ export function useAuth() {
 
   const profile =
     supabase && userId && profileState.ownerId === userId ? profileState.data : null;
+  const isGuest = Boolean(user?.is_anonymous === true || profile?.is_guest === true);
   const bannedInfo =
     supabase && userId && bannedState.ownerId === userId ? bannedState.data : null;
   const clockOffsetMs =
@@ -75,22 +80,27 @@ export function useAuth() {
         setBannedState({ ownerId: userId, data: null });
       }
 
-      const bonusAwarded = Number(payload.daily_bonus_awarded);
-      if (Number.isFinite(bonusAwarded) && bonusAwarded > 0) {
-        const ls = Number(payload.login_streak);
-        setDailyBonusState({
-          ownerId: userId,
-          data: {
-            amount: bonusAwarded,
-            loginStreak: Number.isFinite(ls) ? ls : 1,
-          },
-        });
+      const payloadIsGuest = payload.is_guest === true || user?.is_anonymous === true;
+
+      if (!payloadIsGuest) {
+        const bonusAwarded = Number(payload.daily_bonus_awarded);
+        if (Number.isFinite(bonusAwarded) && bonusAwarded > 0) {
+          const ls = Number(payload.login_streak);
+          setDailyBonusState({
+            ownerId: userId,
+            data: {
+              amount: bonusAwarded,
+              loginStreak: Number.isFinite(ls) ? ls : 1,
+            },
+          });
+        }
       }
 
       setProfileState((prevState) => {
         const prev = prevState.ownerId === userId ? prevState.data : null;
         const id = payload.id ?? prev?.id ?? userId;
-        const username = payload.username ?? prev?.username ?? '';
+        const rowIsGuest = payloadIsGuest || prev?.is_guest === true;
+        const username = rowIsGuest ? 'Guest' : (payload.username ?? prev?.username ?? '');
         if (!id || !username) return prevState;
 
         const nextCoins = Number(payload.coins);
@@ -104,29 +114,35 @@ export function useAuth() {
           data: {
             id,
             username,
+            is_guest: rowIsGuest,
+            refill_disabled: rowIsGuest || payload.refill_disabled === true,
             coins: Number.isFinite(nextCoins) ? nextCoins : (prev?.coins ?? 0),
-            streak: Number.isFinite(nextStreak) ? nextStreak : (prev?.streak ?? 0),
-            best_streak: Number.isFinite(nextBestStreak)
-              ? nextBestStreak
-              : (prev?.best_streak ?? 0),
-            login_streak: Number.isFinite(nextLoginStreak)
-              ? nextLoginStreak
-              : (prev?.login_streak ?? 0),
-            best_login_streak: Number.isFinite(nextBestLoginStreak)
-              ? nextBestLoginStreak
-              : (prev?.best_login_streak ?? 0),
-            last_login_date:
-              typeof payload.last_login_date === 'string'
-                ? payload.last_login_date
-                : (prev?.last_login_date ?? null),
+            streak: rowIsGuest ? 0 : (Number.isFinite(nextStreak) ? nextStreak : (prev?.streak ?? 0)),
+            best_streak: rowIsGuest
+              ? 0
+              : (Number.isFinite(nextBestStreak) ? nextBestStreak : (prev?.best_streak ?? 0)),
+            login_streak: rowIsGuest
+              ? 0
+              : (Number.isFinite(nextLoginStreak) ? nextLoginStreak : (prev?.login_streak ?? 0)),
+            best_login_streak: rowIsGuest
+              ? 0
+              : (Number.isFinite(nextBestLoginStreak)
+                  ? nextBestLoginStreak
+                  : (prev?.best_login_streak ?? 0)),
+            last_login_date: rowIsGuest
+              ? null
+              : (typeof payload.last_login_date === 'string'
+                  ? payload.last_login_date
+                  : (prev?.last_login_date ?? null)),
             last_seen_at:
               typeof payload.last_seen_at === 'string'
                 ? payload.last_seen_at
                 : (prev?.last_seen_at ?? null),
-            is_admin:
-              typeof payload.is_admin === 'boolean'
-                ? payload.is_admin
-                : (prev?.is_admin ?? false),
+            is_admin: rowIsGuest
+              ? false
+              : (typeof payload.is_admin === 'boolean'
+                  ? payload.is_admin
+                  : (prev?.is_admin ?? false)),
             last_refill_at:
               typeof payload.last_refill_at === 'string'
                 ? payload.last_refill_at
@@ -135,7 +151,7 @@ export function useAuth() {
         };
       });
     },
-    [userId]
+    [userId, user?.is_anonymous]
   );
 
   useEffect(() => {
@@ -242,6 +258,9 @@ export function useAuth() {
       return;
     }
     setAuthError('');
+    setGuestAuthStorage(false);
+    setGuestStorageMode(false);
+    setSoundEphemeral(false);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -253,6 +272,43 @@ export function useAuth() {
     }
   }, []);
 
+  const signInAsGuest = useCallback(async () => {
+    if (!supabase) {
+      const msg = 'Guest mode is unavailable offline.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+    setAuthError('');
+    setGuestAuthStorage(true);
+    setGuestStorageMode(true);
+    setSoundEphemeral(true);
+    try {
+      const { data, error } = await supabase.auth.signInAnonymously();
+      if (error || !data?.user) {
+        setGuestAuthStorage(false);
+        setGuestStorageMode(false);
+        setSoundEphemeral(false);
+        const rawMsg = String(error?.message || '').toLowerCase();
+        const friendly = rawMsg.includes('disabled')
+          ? 'Guest sign-in is currently disabled.'
+          : rawMsg.includes('rate limit')
+            ? 'Too many guest sessions started. Please wait and try again.'
+            : 'Could not start guest session. Please try again.';
+        setAuthError(friendly);
+        return { ok: false, error: friendly };
+      }
+      setUser(data.user);
+      return { ok: true };
+    } catch {
+      setGuestAuthStorage(false);
+      setGuestStorageMode(false);
+      setSoundEphemeral(false);
+      const friendly = 'Network error starting guest session. Please try again.';
+      setAuthError(friendly);
+      return { ok: false, error: friendly };
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     setAuthError('');
@@ -261,6 +317,10 @@ export function useAuth() {
       setAuthError('Could not sign out. Please try again.');
       return;
     }
+    clearGuestAuthStorage();
+    setGuestAuthStorage(false);
+    setGuestStorageMode(false);
+    setSoundEphemeral(false);
     setProfileState({ ownerId: null, data: null });
     setBannedState({ ownerId: null, data: null });
     setClockOffsetState({ ownerId: null, value: 0 });
@@ -310,6 +370,9 @@ export function useAuth() {
       if (!supabase || !userId) {
         return { ok: false, error: 'Please sign in first.' };
       }
+      if (isGuest) {
+        return { ok: false, error: 'Guests cannot set a username.' };
+      }
 
       const username = String(rawUsername || '').trim();
       if (username.length < 3 || username.length > 20) {
@@ -357,7 +420,7 @@ export function useAuth() {
         return { ok: false, error: 'Network error while saving username. Please retry.' };
       }
     },
-    [userId, profileKey, applyServerSnapshot, syncCloudWallet]
+    [userId, isGuest, profileKey, applyServerSnapshot, syncCloudWallet]
   );
 
   const startGameSession = useCallback(
@@ -495,7 +558,8 @@ export function useAuth() {
     isSupabaseConfigured,
     user,
     profile,
-    isAdmin: Boolean(profile?.is_admin),
+    isGuest,
+    isAdmin: Boolean(!isGuest && profile?.is_admin),
     isBanned: Boolean(bannedInfo),
     bannedInfo,
     clockOffsetMs,
@@ -508,11 +572,12 @@ export function useAuth() {
     clearDailyBonusNotice,
     retryProfileLoad,
     signInWithGoogle,
+    signInAsGuest,
     signOut,
     createProfile,
     syncCloudWallet,
     startGameSession,
     finishGameSession,
-    needsUsername: Boolean(user && !profileLoading && !profile && !profileLoadError && !bannedInfo),
+    needsUsername: Boolean(user && !isGuest && !profileLoading && !profile && !profileLoadError && !bannedInfo),
   };
 }

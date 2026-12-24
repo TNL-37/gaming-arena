@@ -24,6 +24,7 @@ export default function ChessQueuePanel({
   renderCreateExtras,
   formatRoomMeta,
   renderWaitingMeta,
+  isGuest = false,
 }) {
   const [tab, setTab] = useState(activeRoom ? 'private' : 'queue');
   const [queueEntry, setQueueEntry] = useState(null);
@@ -36,18 +37,18 @@ export default function ChessQueuePanel({
   const matchedHandledRef = useRef(null);
 
   const isSearching = Boolean(queueEntry && queueEntry.status === 'searching' && !timedOut);
-  const effectiveTab = activeRoom ? 'private' : tab;
+  const effectiveTab = isGuest || activeRoom ? 'private' : tab;
 
   const refreshQueueCounts = useCallback(async () => {
-    if (!supabase) return;
+    if (!supabase || isGuest) return;
     const { data, error: rpcErr } = await supabase.rpc('get_chess_queue_counts');
     if (!rpcErr && data && typeof data === 'object') {
       setQueueCounts(data);
     }
-  }, []);
+  }, [isGuest]);
 
   useEffect(() => {
-    if (effectiveTab !== 'queue' || isSearching) return undefined;
+    if (effectiveTab !== 'queue' || isSearching || isGuest) return undefined;
     let cancelled = false;
     const load = () => {
       if (!supabase) return;
@@ -63,7 +64,7 @@ export default function ChessQueuePanel({
       cancelled = true;
       clearInterval(id);
     };
-  }, [effectiveTab, isSearching]);
+  }, [effectiveTab, isSearching, isGuest]);
 
   const handleMatchResponse = useCallback(
     (res) => {
@@ -257,7 +258,7 @@ export default function ChessQueuePanel({
   if (effectiveTab === 'private') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', width: '100%' }}>
-        {!activeRoom && (
+        {!activeRoom && !isGuest && (
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button
               type="button"
@@ -293,6 +294,7 @@ export default function ChessQueuePanel({
           formatRoomMeta={formatRoomMeta}
           renderWaitingMeta={renderWaitingMeta}
           privateOnly
+          isGuest={isGuest}
         />
       </div>
     );

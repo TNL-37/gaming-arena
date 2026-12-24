@@ -1,3 +1,4 @@
+import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
 import { playSound } from '../../soundEngine';
@@ -19,6 +20,7 @@ const BEST_TIMES_KEY = 'gaming_arena_snake_best_times_v1';
 
 function loadBestScores() {
   const empty = { EASY: 0, MEDIUM: 0, HARD: 0 };
+  if (isGuestStorageMode()) return empty;
   try {
     const raw = localStorage.getItem(BEST_SCORES_KEY);
     if (raw) {
@@ -43,6 +45,7 @@ function loadBestScores() {
 
 function loadBestTimes() {
   const empty = { EASY: null, MEDIUM: null, HARD: null };
+  if (isGuestStorageMode()) return empty;
   try {
     const raw = localStorage.getItem(BEST_TIMES_KEY);
     if (!raw) return empty;
@@ -61,6 +64,7 @@ function loadBestTimes() {
 }
 
 function saveBestMap(key, map) {
+  if (isGuestStorageMode()) return;
   try {
     localStorage.setItem(key, JSON.stringify(map));
   } catch {

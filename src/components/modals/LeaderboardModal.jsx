@@ -52,7 +52,7 @@ function getCellStyle(podium, isMe, colIdx, totalCols = 4) {
   };
 }
 
-export default function LeaderboardModal({ currentUserId, onOpenRules, onClose }) {
+export default function LeaderboardModal({ currentUserId, isGuest = false, onOpenRules, onClose }) {
   const [tab, setTab] = useState('overall');
   const [chessMode, setChessMode] = useState('trophies');
   const [refreshTick, setRefreshTick] = useState(0);
@@ -191,6 +191,21 @@ export default function LeaderboardModal({ currentUserId, onOpenRules, onClose }
         </button>
 
         <h2 className="modal-title">{'\u{1F3C6}'} GLOBAL LEADERBOARD</h2>
+        {isGuest && (
+          <div
+            style={{
+              marginBottom: '10px',
+              padding: '6px 10px',
+              border: '2px solid #facc15',
+              background: '#0b1021',
+              color: '#fef08a',
+              fontSize: '15px',
+              textAlign: 'center',
+            }}
+          >
+            Guest mode: you do not appear on leaderboards or earn trophies or Chess Elo.
+          </div>
+        )}
 
         <div
           style={{

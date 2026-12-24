@@ -27,7 +27,7 @@ function saveWallet(wallet) {
   }
 }
 
-export function useCoinWallet() {
+export function useCoinWallet({ paused = false } = {}) {
   const [wallet, setWallet] = useState(() => {
     const now = Date.now();
     const synced = syncWallet(loadWallet(now), now);
@@ -37,6 +37,7 @@ export function useCoinWallet() {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if (paused) return undefined;
     const id = setInterval(() => {
       const current = Date.now();
       setNow(current);
@@ -51,7 +52,7 @@ export function useCoinWallet() {
     }, 1000);
 
     return () => clearInterval(id);
-  }, []);
+  }, [paused]);
 
   const spendCoins = useCallback((amount) => {
     const current = Date.now();

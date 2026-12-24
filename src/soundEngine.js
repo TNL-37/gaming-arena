@@ -76,7 +76,14 @@ function readVol(key, fallback) {
   }
 }
 
+let ephemeralAudioMode = false;
+
+export function setSoundEphemeral(enabled) {
+  ephemeralAudioMode = Boolean(enabled);
+}
+
 function writeStorage(key, val) {
+  if (ephemeralAudioMode) return;
   try {
     localStorage.setItem(key, String(val));
   } catch {

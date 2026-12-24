@@ -38,6 +38,7 @@ export default function GameShell({
   onSignIn,
   onRetryProfile,
   onSignOut,
+  isGuest = false,
 }) {
   const [showHelp, setShowHelp] = useState(false);
   const [rewardBanner, setRewardBanner] = useState(null); // { text, tone: 'win' | 'loss' | 'neutral' }
@@ -190,12 +191,16 @@ export default function GameShell({
           playSound('coin');
           setRewardBanner({
             tone: 'win',
-            text: `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK \u2022 ${formatTrophyDelta(trophyDelta)})`,
+            text: isGuest || result.is_guest
+              ? `\u{1FA99} +${result.payout} COINS (GUEST \u2022 NO TROPHIES OR STREAK)`
+              : `\u{1FA99} +${result.payout} COINS (${result.multiplier.toFixed(2)}x \u2022 \u{1F525} ${result.streak} STREAK \u2022 ${formatTrophyDelta(trophyDelta)})`,
           });
         } else {
           setRewardBanner({
             tone: 'loss',
-            text: `DEFEAT \u2022 ${formatTrophyDelta(trophyDelta, isAtFloor)} \u2022 STREAK RESET`,
+            text: isGuest || result.is_guest
+              ? 'DEFEAT \u2022 GUEST MODE (NO TROPHIES OR STREAK)'
+              : `DEFEAT \u2022 ${formatTrophyDelta(trophyDelta, isAtFloor)} \u2022 STREAK RESET`,
           });
         }
         return;
@@ -223,6 +228,7 @@ export default function GameShell({
       onRecordLocalWin,
       onRecordLocalLoss,
       game.cost,
+      isGuest,
     ]
   );
 
@@ -231,6 +237,7 @@ export default function GameShell({
     onConsumeTicket: handleConsumeTicket,
     entryCost: game.cost,
     canAfford: coins >= game.cost,
+    isGuest,
   };
 
   const onlineProps = {
@@ -299,7 +306,7 @@ export default function GameShell({
               ? 'Could not load your player profile. Retry to unlock this game.'
               : lockState === 'needs_username'
                 ? 'Finish picking your username in the popup to unlock this game.'
-                : 'Please sign in with Google and pick a username before opening any game.'}
+                : 'Sign in with Google or continue as a Guest to open this game.'}
       </p>
 
       {lockState === 'banned' && (
@@ -321,7 +328,7 @@ export default function GameShell({
           onClick={handleLockedSignIn}
           style={{ '--card-color': '#facc15' }}
         >
-          SIGN IN WITH GOOGLE
+          SIGN IN
         </button>
       )}
 
@@ -371,7 +378,7 @@ export default function GameShell({
         }}
       >
         {game.title} costs {'\u{1FA99}'} {game.cost} coins per match. You currently have{' '}
-        {'\u{1FA99}'} {coins.toLocaleString()} coins. Wait for your next free refill!
+        {'\u{1FA99}'} {coins.toLocaleString()} coins. {isGuest ? 'Guest sessions start with 500 coins and do not receive refills. Sign in with Google for free refills and full rewards!' : 'Wait for your next free refill!'}
       </p>
       <Link to="/" className="pixel-tab" style={{ display: 'inline-block' }}>
         {'\u2190'} BACK TO ARENA
