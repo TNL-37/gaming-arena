@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.gaming_arena_pro.twa",
+        "sha256_cert_fingerprints": ["1F:A8:4E:99:40:1B:BA:6D:B5:B8:F9:C0:99:20:D7:29:7A:FD:B6:20:7C:17:0B:ED:4B:EC:87:72:2A:9D:3F:16"]
+      }
+    }]
