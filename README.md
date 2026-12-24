@@ -1,8 +1,10 @@
 # Gaming Arena
 
-[![CI](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml/badge.svg)]([https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml))
+[![CI](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml)
 
 A full-stack retro arcade web app built with **React 19**, **React Router 7**, **Vite 8**, and **Supabase** (Auth, PostgreSQL RLS, Realtime, `pg_cron`, and Deno Edge Functions).
+
+**Play live:** https://gaming-arena-pro.vercel.app
 
 ## Features
 
@@ -14,13 +16,19 @@ A full-stack retro arcade web app built with **React 19**, **React Router 7**, *
   * Server-side profanity filter (`supabase/functions/_shared/profanity.ts`) normalizing spacing, symbols, repeating letters, zero-width characters, accents, and common leetspeak.
   * **3-strike system:** Warnings `1/3` and `2/3` block the message with a popup; strike `3/3` auto-bans the account, cancels open waiting rooms/invites/queue entries, and displays a **Request Recovery** appeal form (`ban_appeals`) that emails the admin via Resend.
 * **Offline & Turn Protection:** Realtime Presence + 15s server heartbeat with a **60-second disconnect grace period** for manual `claim_disconnect` wins, turn timeouts, and Chess clock flag-falls.
+* **Rejoin, Exit & Filter Updates:** Tightened room rejoin and exit confirmations across Chess, Ludo, and Dots & Boxes, plus expanded server-side profanity filtering.
 
 ### Single-Player & Arcade Economy
-* Minesweeper, Snake, Solitaire, Sudoku, and 2048 alongside local/vs-Bot Chess, Dots & Boxes, and Ludo.
+* Minesweeper (per-mode best times), Snake (per-mode survival times/scores), Solitaire, Sudoku (3-mistake loss), and 2048 alongside local/vs-Bot Chess, Dots & Boxes, and Ludo (Ludo King rules, dice tumble, non-merging SVG pawns, and 4-color `HOME` center with celebration animation and persistent finished pawns).
 * Coin wallet with automatic timed refills, daily login streak, win streak multipliers, leaderboards, and Web Audio retro SFX/music sliders.
 
 ### Admin Dashboard (`/admin`)
 * User stats, coin/streak tracking, open rooms management, blocked username rules, feedback reports, and ban/unban controls (`admin_set_ban` resets chat warnings to `0` and marks pending appeals `accepted` on unban).
+
+### Mobile, PWA & Android App
+* **Installable PWA:** In-app install/share modal (`InstallAppModal` / `usePwaInstall`) with standalone home-screen support via `vite-plugin-pwa`.
+* **Mobile & Touch Controls:** Safe-area layout (`viewport-fit=cover`), live swipe controls for Snake and 2048 with the D-pad hidden on touch-only devices, single-finger scrolling (`overflow-x: clip`, `touch-action: pan-x pan-y`), zoom lock (`maximum-scale=1.0, user-scalable=no`), and Google Translate prompt suppression (`translate="no"`, `notranslate`).
+* **Android TWA Verification:** `public/.well-known/assetlinks.json` serves Digital Asset Links for `app.vercel.gaming_arena_pro.twa`. Signed `.apk`/`.aab` packages and keystores stay outside this repository.
 
 ## Tech Stack
 * **Frontend:** React 19, React Router 7, Vite 8, `vite-plugin-pwa`
@@ -56,7 +64,7 @@ Configure these under **Supabase -> Edge Functions -> Secrets** (never commit se
 * `APPEAL_FROM_EMAIL` *(optional)* — Sender address for appeal emails (defaults to `Gaming Arena <onboarding@resend.dev>`)
 * `FEEDBACK_TO_EMAIL` — Destination inbox read by `feedback-server` for feedback reports
 * `FEEDBACK_FROM_EMAIL` *(optional)* — Sender address override for feedback emails
-* `ALLOWED_ORIGINS` *(optional)* — Comma-separated CORS origins read by `_shared/http.ts` (defaults to `[https://gaming-arena-pro.vercel.app](https://gaming-arena-pro.vercel.app),http://localhost:5173,[http://127.0.0.1:5173](http://127.0.0.1:5173)`)
+* `ALLOWED_ORIGINS` *(optional)* — Comma-separated CORS origins read by `_shared/http.ts` (defaults to `https://gaming-arena-pro.vercel.app,http://localhost:5173,http://127.0.0.1:5173`)
 
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by Supabase. If Resend secrets are omitted, ban appeals still save in `public.ban_appeals` with `email_sent = false`.
 
