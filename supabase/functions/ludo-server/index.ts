@@ -138,15 +138,24 @@ Deno.serve(async (req) => {
       }
 
       const dice = Math.floor(Math.random() * 6) + 1;
+      const prevSixes = Number(state.consecutiveSixes) || 0;
+      const nextRollSeq = (Number(state.lastRollSeq) || 0) + 1;
       const movable = getMovableTokens(current.tokens || [], dice);
 
       let nextTurnIdx = turnIdx;
       let nextDice: number | null = dice;
+      let nextSixes = dice === 6 ? prevSixes + 1 : 0;
       let banner = `@${current.username} ROLLED ${dice}`;
 
-      if (movable.length === 0) {
+      if (dice === 6 && prevSixes >= 2) {
         nextTurnIdx = (turnIdx + 1) % players.length;
         nextDice = null;
+        nextSixes = 0;
+        banner = `@${current.username} ROLLED 6 (3RD IN A ROW) \u2014 TURN FORFEITED`;
+      } else if (movable.length === 0) {
+        nextTurnIdx = (turnIdx + 1) % players.length;
+        nextDice = null;
+        nextSixes = 0;
         banner = `@${current.username} ROLLED ${dice} \u2014 NO MOVES`;
       }
 
@@ -154,6 +163,10 @@ Deno.serve(async (req) => {
         ...state,
         turnIdx: nextTurnIdx,
         dice: nextDice,
+        lastRoll: dice,
+        lastRollBy: current.username,
+        lastRollSeq: nextRollSeq,
+        consecutiveSixes: nextSixes,
         moveCount: moveCount + 1,
         eventBanner: banner,
         result: null,
@@ -221,14 +234,19 @@ Deno.serve(async (req) => {
         return makeJsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
       }
 
-      const { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn } =
+      const { nextPlayers, captured, capturedNames, capturedCount, reachedHome, won, extraTurn } =
         applyTokenMove(players, turnIdx, tokenIdx, dice);
       const nextTurnIdx = won ? turnIdx : extraTurn ? turnIdx : (turnIdx + 1) % nextPlayers.length;
+      const nextSixes = won ? 0 : extraTurn ? (Number(state.consecutiveSixes) || 0) : 0;
 
       let banner = '';
       if (reachedHome) banner = `HOME! @${current.username} SCORED A TOKEN`;
-      else if (captured) banner = `CUT! @${current.username} CAPTURED @${capturedNames.join(', ')}`;
-      else if (extraTurn) banner = `EXTRA TURN FOR @${current.username}`;
+      else if (captured) {
+        banner =
+          capturedCount > 1
+            ? `CUT! @${current.username} CAPTURED ${capturedCount} TOKENS (@${capturedNames.join(', @')})`
+            : `CUT! @${current.username} CAPTURED @${capturedNames.join(', @')}`;
+      } else if (extraTurn) banner = `EXTRA TURN FOR @${current.username}`;
 
       const result = won
         ? {
@@ -242,6 +260,7 @@ Deno.serve(async (req) => {
         ...state,
         turnIdx: nextTurnIdx,
         dice: null,
+        consecutiveSixes: nextSixes,
         moveCount: moveCount + 1,
         eventBanner: banner,
         result,
@@ -314,6 +333,10 @@ Deno.serve(async (req) => {
       let nextPlayers = players;
       let nextTurnIdx = turnIdx;
       let nextDice: number | null = null;
+      let nextLastRoll = state.lastRoll ?? null;
+      let nextLastRollBy = state.lastRollBy ?? null;
+      let nextLastRollSeq = Number(state.lastRollSeq) || 0;
+      let nextSixes = Number(state.consecutiveSixes) || 0;
       let banner = '';
       let winnerId: string | null = null;
       let result: any = null;
@@ -321,12 +344,22 @@ Deno.serve(async (req) => {
       if (state.dice === null || state.dice === undefined) {
         const dice = Math.floor(Math.random() * 6) + 1;
         const movable = getMovableTokens(current.tokens || [], dice);
-        if (movable.length === 0) {
+        nextLastRoll = dice;
+        nextLastRollBy = current.username;
+        nextLastRollSeq += 1;
+        if (dice === 6 && nextSixes >= 2) {
           nextTurnIdx = (turnIdx + 1) % players.length;
           nextDice = null;
+          nextSixes = 0;
+          banner = `@${current.username} (BOT) ROLLED 6 (3RD IN A ROW) \u2014 TURN FORFEITED`;
+        } else if (movable.length === 0) {
+          nextTurnIdx = (turnIdx + 1) % players.length;
+          nextDice = null;
+          nextSixes = 0;
           banner = `@${current.username} (BOT) ROLLED ${dice} \u2014 NO MOVES`;
         } else {
           nextDice = dice;
+          nextSixes = dice === 6 ? nextSixes + 1 : 0;
           banner = `@${current.username} (BOT) ROLLED ${dice}`;
         }
       } else {
@@ -336,6 +369,7 @@ Deno.serve(async (req) => {
         if (!Number.isInteger(dice) || dice < 1 || dice > 6 || movable.length === 0) {
           nextTurnIdx = (turnIdx + 1) % players.length;
           nextDice = null;
+          nextSixes = 0;
           banner = `@${current.username} (BOT) PASSED`;
         } else {
           const tokenIdx = chooseBestBotToken(players, turnIdx, movable, dice);
@@ -346,11 +380,15 @@ Deno.serve(async (req) => {
             : outcome.extraTurn
               ? turnIdx
               : (turnIdx + 1) % nextPlayers.length;
+          nextSixes = outcome.won ? 0 : outcome.extraTurn ? nextSixes : 0;
 
           if (outcome.reachedHome) {
             banner = `HOME! @${current.username} (BOT) SCORED A TOKEN`;
           } else if (outcome.captured) {
-            banner = `CUT! @${current.username} (BOT) CAPTURED @${outcome.capturedNames.join(', ')}`;
+            banner =
+              outcome.capturedCount > 1
+                ? `CUT! @${current.username} (BOT) CAPTURED ${outcome.capturedCount} TOKENS (@${outcome.capturedNames.join(', @')})`
+                : `CUT! @${current.username} (BOT) CAPTURED @${outcome.capturedNames.join(', @')}`;
           } else if (outcome.extraTurn) {
             banner = `EXTRA TURN FOR @${current.username} (BOT)`;
           } else {
@@ -373,6 +411,10 @@ Deno.serve(async (req) => {
         ...state,
         turnIdx: nextTurnIdx,
         dice: nextDice,
+        lastRoll: nextLastRoll,
+        lastRollBy: nextLastRollBy,
+        lastRollSeq: nextLastRollSeq,
+        consecutiveSixes: nextSixes,
         moveCount: moveCount + 1,
         eventBanner: banner,
         result,

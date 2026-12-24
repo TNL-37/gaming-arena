@@ -2,6 +2,7 @@ import {
   PLAYER_SLOTS,
   SAFE_GLOBAL_INDICES,
   getMovableTokens,
+  shouldAutoSelectToken,
   applyTokenMove,
   chooseBestBotToken,
 } from '../../../supabase/functions/_shared/ludoRules.js';
@@ -10,6 +11,7 @@ export {
   PLAYER_SLOTS,
   SAFE_GLOBAL_INDICES,
   getMovableTokens,
+  shouldAutoSelectToken,
   applyTokenMove,
   chooseBestBotToken,
 };

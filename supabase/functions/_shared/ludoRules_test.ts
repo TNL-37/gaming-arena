@@ -5,6 +5,7 @@ import {
   getMovableTokens,
   applyTokenMove,
   chooseBestBotToken,
+  shouldAutoSelectToken,
 } from './ludoRules.js';
 
 Deno.test('PLAYER_SLOTS and SAFE_GLOBAL_INDICES have expected layout', () => {
@@ -101,4 +102,37 @@ Deno.test('chooseBestBotToken prefers leaving yard on 6 over routine outer-track
     { slotId: 2, username: 'opp', tokens: [30, -1, -1, -1] },
   ];
   assertEquals(chooseBestBotToken(players, 0, [0, 1], 6), 0);
+});
+
+Deno.test('same-color group cannot be cut until equal or larger opposing group lands', () => {
+  // Slot 0 step 0 + 1 => global 1 (not safe); Slot 1 pair at step 40 => (13 + 40) % 52 = 1
+  const singleAttack = [
+    { slotId: 0, username: 'alice', tokens: [0, -1, -1, -1] },
+    { slotId: 1, username: 'bob', tokens: [40, 40, -1, -1] },
+  ];
+  const res1 = applyTokenMove(singleAttack, 0, 0, 1);
+  assertEquals(res1.captured, false);
+  assertEquals(res1.capturedCount, 0);
+  assertEquals(res1.nextPlayers[1].tokens, [40, 40, -1, -1]);
+
+  // Now Alice brings a 2nd pawn onto global 1 -> 2 vs 2 captures both Bob pawns
+  const pairAttack = [
+    { slotId: 0, username: 'alice', tokens: [1, 0, -1, -1] },
+    { slotId: 1, username: 'bob', tokens: [40, 40, -1, -1] },
+  ];
+  const res2 = applyTokenMove(pairAttack, 0, 1, 1);
+  assertEquals(res2.captured, true);
+  assertEquals(res2.capturedCount, 2);
+  assertEquals(res2.capturedNames, ['bob']);
+  assertEquals(res2.nextPlayers[1].tokens, [-1, -1, -1, -1]);
+  assertEquals(res2.extraTurn, true);
+});
+
+Deno.test('shouldAutoSelectToken matches single-move and identical-step cases', () => {
+  assertEquals(shouldAutoSelectToken([0, -1, -1, -1], [0]), true);
+  assertEquals(shouldAutoSelectToken([-1, -1, -1, -1], [0, 1, 2, 3]), true);
+  assertEquals(shouldAutoSelectToken([10, 10, -1, -1], [0, 1]), true);
+  assertEquals(shouldAutoSelectToken([0, -1, -1, -1], [0, 1, 2, 3]), false);
+  assertEquals(shouldAutoSelectToken([5, 10, -1, -1], [0, 1]), false);
+  assertEquals(shouldAutoSelectToken([5, 10, -1, -1], []), false);
 });

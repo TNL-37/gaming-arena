@@ -7,6 +7,20 @@ export const PLAYER_SLOTS = [
 
 export const SAFE_GLOBAL_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
 
+function getGlobalIndex(slotId, step) {
+  if (step < 0 || step > 50) return -1;
+  const startIdx = PLAYER_SLOTS[Number(slotId) || 0].startIdx;
+  return (startIdx + step) % 52;
+}
+
+function countTokensAtGlobal(player, globalIdx) {
+  if (globalIdx < 0) return 0;
+  return (player.tokens || []).reduce(
+    (sum, s) => sum + (getGlobalIndex(player.slotId, s) === globalIdx ? 1 : 0),
+    0
+  );
+}
+
 export function getMovableTokens(tokens, dice) {
   const movable = [];
   (tokens || []).forEach((step, idx) => {
@@ -16,11 +30,21 @@ export function getMovableTokens(tokens, dice) {
   return movable;
 }
 
+// Auto-play when only 1 token is legal, or when all legal tokens share the same step (e.g., all in yard on 6).
+export function shouldAutoSelectToken(tokens, movable) {
+  if (!Array.isArray(movable) || movable.length === 0) return false;
+  if (movable.length === 1) return true;
+  const list = tokens || [];
+  const firstStep = list[movable[0]];
+  return movable.every((idx) => list[idx] === firstStep);
+}
+
 export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
   const current = players[turnIdx];
   const step = current.tokens[tokenIdx];
   const newStep = step === -1 ? 0 : step + rolledValue;
   let captured = false;
+  let capturedCount = 0;
   const capturedNames = [];
 
   const nextPlayers = players.map((p, pIdx) => {
@@ -33,23 +57,32 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
   });
 
   if (newStep >= 0 && newStep <= 50) {
-    const curStart = PLAYER_SLOTS[Number(current.slotId) || 0].startIdx;
-    const myGlobal = (curStart + newStep) % 52;
+    const myGlobal = getGlobalIndex(current.slotId, newStep);
     if (!SAFE_GLOBAL_INDICES.has(myGlobal)) {
+      const myGroupCount = countTokensAtGlobal(nextPlayers[turnIdx], myGlobal);
+
       nextPlayers.forEach((opp, oIdx) => {
         if (oIdx === turnIdx) return;
-        const oppStart = PLAYER_SLOTS[Number(opp.slotId) || 0].startIdx;
-        opp.tokens = (opp.tokens || []).map((oppStep) => {
-          if (oppStep >= 0 && oppStep <= 50) {
-            const oppGlobal = (oppStart + oppStep) % 52;
-            if (oppGlobal === myGlobal) {
-              captured = true;
-              capturedNames.push(opp.name || opp.username || 'player');
+        const oppCount = countTokensAtGlobal(opp, myGlobal);
+        // Same-color group rule: opponent stack is safe until attacker matches or exceeds its size.
+        if (oppCount > 0 && myGroupCount >= oppCount) {
+          let cutAny = false;
+          opp.tokens = (opp.tokens || []).map((oppStep) => {
+            if (getGlobalIndex(opp.slotId, oppStep) === myGlobal) {
+              cutAny = true;
+              capturedCount += 1;
               return -1;
             }
+            return oppStep;
+          });
+          if (cutAny) {
+            captured = true;
+            const oppName = opp.name || opp.username || 'player';
+            if (!capturedNames.includes(oppName)) {
+              capturedNames.push(oppName);
+            }
           }
-          return oppStep;
-        });
+        }
       });
     }
   }
@@ -58,21 +91,23 @@ export function applyTokenMove(players, turnIdx, tokenIdx, rolledValue) {
   const won = nextPlayers[turnIdx].tokens.every((t) => t === 56);
   const extraTurn = rolledValue === 6 || captured || reachedHome;
 
-  return { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn };
+  return { nextPlayers, captured, capturedNames, capturedCount, reachedHome, won, extraTurn };
 }
 
 export function chooseBestBotToken(players, turnIdx, movable, dice) {
   const current = players[turnIdx];
-  const myStart = PLAYER_SLOTS[Number(current.slotId) || 0].startIdx;
   const curTokens = current.tokens || [];
 
   const oppGlobals = [];
+  const oppCountByGlobal = new Map();
   players.forEach((opp, oIdx) => {
     if (oIdx === turnIdx) return;
-    const oppStart = PLAYER_SLOTS[Number(opp.slotId) || 0].startIdx;
     (opp.tokens || []).forEach((step) => {
-      if (step >= 0 && step <= 50) {
-        oppGlobals.push((oppStart + step) % 52);
+      const g = getGlobalIndex(opp.slotId, step);
+      if (g >= 0) {
+        oppGlobals.push(g);
+        const key = `${oIdx}:${g}`;
+        oppCountByGlobal.set(key, (oppCountByGlobal.get(key) || 0) + 1);
       }
     });
   });
@@ -90,9 +125,12 @@ export function chooseBestBotToken(players, turnIdx, movable, dice) {
     if (st <= 50 && newStep >= 51) score += 90;
 
     if (st >= 0 && st <= 50) {
-      const curGlobal = (myStart + st) % 52;
+      const curGlobal = getGlobalIndex(current.slotId, st);
+      const curMyCount = countTokensAtGlobal(current, curGlobal);
       if (SAFE_GLOBAL_INDICES.has(curGlobal)) {
         score -= 25;
+      } else if (curMyCount >= 2) {
+        score -= 15; // Slightly prefer keeping a defensive pair intact
       } else {
         const inDanger = oppGlobals.some((og) => {
           const dist = (curGlobal - og + 52) % 52;
@@ -103,11 +141,34 @@ export function chooseBestBotToken(players, turnIdx, movable, dice) {
     }
 
     if (newStep >= 0 && newStep <= 50) {
-      const newGlobal = (myStart + newStep) % 52;
+      const newGlobal = getGlobalIndex(current.slotId, newStep);
+      const myCountAfter =
+        curTokens.reduce(
+          (sum, s, i) => sum + (i !== idx && getGlobalIndex(current.slotId, s) === newGlobal ? 1 : 0),
+          0
+        ) + 1;
+
       if (SAFE_GLOBAL_INDICES.has(newGlobal)) {
         score += 60;
-      } else if (oppGlobals.includes(newGlobal)) {
-        score += 130;
+      } else {
+        let canCaptureCount = 0;
+        let blockedByLarger = false;
+        players.forEach((_, oIdx) => {
+          if (oIdx === turnIdx) return;
+          const oc = oppCountByGlobal.get(`${oIdx}:${newGlobal}`) || 0;
+          if (oc > 0) {
+            if (myCountAfter >= oc) canCaptureCount += oc;
+            else blockedByLarger = true;
+          }
+        });
+        if (canCaptureCount > 0) {
+          score += 130 + (canCaptureCount - 1) * 40;
+        } else if (blockedByLarger) {
+          score -= 20;
+        }
+        if (myCountAfter >= 2) {
+          score += 35; // Bonus for forming a protected same-color group
+        }
       }
     }
 

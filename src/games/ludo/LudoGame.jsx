@@ -13,6 +13,7 @@ import {
   getTokenCoord,
   getStepSequence,
   getMovableTokens,
+  shouldAutoSelectToken,
   applyTokenMove,
   chooseBestBotToken,
   getLudoRankings,
@@ -27,44 +28,157 @@ const DICE_PIPS = {
   6: [0, 2, 3, 5, 6, 8],
 };
 
-function DiceFace({ value, rolling, color, onClick, disabled }) {
-  const pips = DICE_PIPS[value] || [4];
+function getCellPawnSlot(count, idx) {
+  if (count <= 1) return { left: 50, top: 47, w: 80, h: 92 };
+  if (count === 2) {
+    return idx === 0
+      ? { left: 29, top: 50, w: 56, h: 66 }
+      : { left: 71, top: 50, w: 56, h: 66 };
+  }
+  if (count === 3) {
+    const pts = [
+      [50, 29],
+      [28, 69],
+      [72, 69],
+    ];
+    const [left, top] = pts[idx] || [50, 50];
+    return { left, top, w: 50, h: 58 };
+  }
+  if (count === 4) {
+    const pts = [
+      [29, 30],
+      [71, 30],
+      [29, 69],
+      [71, 69],
+    ];
+    const [left, top] = pts[idx] || [50, 50];
+    return { left, top, w: 46, h: 54 };
+  }
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const col = idx % cols;
+  const row = Math.floor(idx / cols);
+  return {
+    left: ((col + 0.5) / cols) * 96 + 2,
+    top: ((row + 0.5) / rows) * 96 + 2,
+    w: Math.max(24, Math.floor(92 / cols)),
+    h: Math.max(28, Math.floor(104 / rows)),
+  };
+}
+
+function LudoPawnIcon({ color, canMove }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label="Roll dice"
+    <svg
+      viewBox="0 0 32 40"
+      aria-hidden="true"
       style={{
-        width: '68px',
-        height: '68px',
-        background: '#f8fafc',
-        border: `4px solid ${color}`,
-        borderRadius: '10px',
-        display: 'grid',
-        gridTemplateColumns: 'repeat(3, 1fr)',
-        gridTemplateRows: 'repeat(3, 1fr)',
-        padding: '8px',
-        gap: '4px',
-        cursor: disabled ? 'default' : 'pointer',
-        boxShadow: rolling ? `0 0 18px ${color}` : '0 5px 0 rgba(0,0,0,0.45)',
-        transform: rolling ? 'rotate(12deg) scale(1.06)' : 'none',
-        transition: 'transform 120ms ease',
-        touchAction: 'manipulation',
+        width: '100%',
+        height: '100%',
+        display: 'block',
+        overflow: 'visible',
+        filter: canMove
+          ? 'drop-shadow(0 0 4px #ffffff) drop-shadow(0 2px 2px rgba(0,0,0,0.65))'
+          : 'drop-shadow(0 1px 1.5px rgba(0,0,0,0.75))',
       }}
     >
-      {Array.from({ length: 9 }).map((_, idx) => (
-        <span
-          key={idx}
-          style={{
-            width: '100%',
-            height: '100%',
-            borderRadius: '50%',
-            background: pips.includes(idx) ? '#0f172a' : 'transparent',
-          }}
-        />
-      ))}
-    </button>
+      <ellipse cx="16" cy="36.5" rx="10.5" ry="2.6" fill="rgba(0,0,0,0.38)" />
+      <path
+        d="M16 4C10.9 4 6.8 8.1 6.8 13.2c0 3 1.4 5.6 3.7 7.3L5.6 32.8c-.4 1 .3 2.2 1.4 2.2h18c1.1 0 1.8-1.2 1.4-2.2l-4.9-12.3c2.3-1.7 3.7-4.3 3.7-7.3C25.2 8.1 21.1 4 16 4Z"
+        fill={color}
+        stroke={canMove ? '#ffffff' : '#f8fafc'}
+        strokeWidth={canMove ? '3.4' : '2.4'}
+        strokeLinejoin="round"
+      />
+      <path
+        d="M16 5.2C11.6 5.2 8 8.8 8 13.2c0 2.8 1.4 5.3 3.6 6.8L6.7 32.4c-.3.8.2 1.6 1 1.6h16.6c.8 0 1.3-.8 1-1.6l-4.9-12.4c2.2-1.5 3.6-4 3.6-6.8 0-4.4-3.6-8-8-8Z"
+        fill={color}
+        stroke="#0b1021"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7.6 30.8h16.8l.9 2c.2.6-.2 1.2-.8 1.2H7.5c-.6 0-1-.6-.8-1.2l.9-2Z"
+        fill="rgba(0,0,0,0.22)"
+      />
+      <ellipse cx="16" cy="20.4" rx="5.1" ry="1.8" fill="rgba(255,255,255,0.65)" />
+      <ellipse cx="13.2" cy="10.4" rx="2.7" ry="3.6" transform="rotate(-24 13.2 10.4)" fill="rgba(255,255,255,0.58)" />
+      <circle cx="16" cy="13.2" r="2.2" fill="rgba(255,255,255,0.28)" />
+    </svg>
+  );
+}
+
+function DiceFace({ value, rolling, color, onClick, disabled, animKey }) {
+  const validValue =
+    Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 6
+      ? Number(value)
+      : null;
+  const pips = validValue ? DICE_PIPS[validValue] : [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
+      <button
+        key={animKey}
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        className={rolling ? 'ludo-dice-rolling' : undefined}
+        aria-label={validValue ? `Roll dice (last roll ${validValue})` : 'Roll dice'}
+        style={{
+          width: '68px',
+          height: '68px',
+          background: 'linear-gradient(145deg, #ffffff 0%, #e2e8f0 100%)',
+          border: `4px solid ${color}`,
+          borderRadius: '12px',
+          display: validValue ? 'grid' : 'flex',
+          gridTemplateColumns: validValue ? 'repeat(3, 1fr)' : undefined,
+          gridTemplateRows: validValue ? 'repeat(3, 1fr)' : undefined,
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '8px',
+          gap: '4px',
+          cursor: disabled ? 'default' : 'pointer',
+          boxShadow: rolling ? `0 0 20px ${color}, 0 6px 0 rgba(0,0,0,0.4)` : '0 5px 0 rgba(0,0,0,0.45)',
+          touchAction: 'manipulation',
+          position: 'relative',
+        }}
+      >
+        {validValue ? (
+          Array.from({ length: 9 }).map((_, idx) => (
+            <span
+              key={idx}
+              style={{
+                width: '100%',
+                height: '100%',
+                borderRadius: '50%',
+                background: pips.includes(idx) ? '#0f172a' : 'transparent',
+              }}
+            />
+          ))
+        ) : (
+          <span
+            style={{
+              fontFamily: 'var(--font-pixel)',
+              fontSize: '20px',
+              color: '#475569',
+              lineHeight: 1,
+            }}
+          >
+            ?
+          </span>
+        )}
+      </button>
+      <span
+        style={{
+          fontFamily: 'var(--font-pixel)',
+          fontSize: '7px',
+          color: rolling ? color : validValue ? '#f8fafc' : '#94a3b8',
+          letterSpacing: '0.5px',
+          minHeight: '10px',
+        }}
+      >
+        {rolling ? 'ROLLING...' : validValue ? `ROLLED: ${validValue}` : 'READY'}
+      </span>
+    </div>
   );
 }
 
@@ -121,8 +235,12 @@ export default function LudoGame({
     initialLocal && Number.isInteger(initialLocal.turnIdx) ? initialLocal.turnIdx : 0
   );
   const [dice, setDice] = useState(() => (initialLocal ? (initialLocal.dice ?? null) : null));
+  const [localLastRoll, setLocalLastRoll] = useState(() => (initialLocal ? (initialLocal.dice ?? null) : null));
   const [rolling, setRolling] = useState(false);
   const [animating, setAnimating] = useState(false);
+  const [diceAnimating, setDiceAnimating] = useState(false);
+  const [diceAnimValue, setDiceAnimValue] = useState(null);
+  const [diceAnimKey, setDiceAnimKey] = useState(0);
   const [movableTokens, setMovableTokens] = useState(() =>
     initialLocal && Array.isArray(initialLocal.movableTokens) ? initialLocal.movableTokens : []
   );
@@ -157,17 +275,72 @@ export default function LudoGame({
   }
 
   const timersRef = useRef([]);
+  const diceCycleTimerRef = useRef(null);
+  const diceDoneTimerRef = useRef(null);
+  const localConsecutiveSixesRef = useRef(0);
+  const autoMoveFiredKeyRef = useRef(null);
+  const prevRollRoomCodeRef = useRef(hasInitialOnline ? initialRoom.code : null);
+  const prevRollSeqRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.lastRollSeq) || 0 : 0);
   const prevStatusRef = useRef(hasInitialOnline ? initialRoom.status : null);
   const prevMoveCountRef = useRef(hasInitialOnline ? Number(initialRoom?.state?.moveCount) || 0 : 0);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
 
-  const clearTimers = () => {
+  const stopDiceAnim = useCallback(() => {
+    if (diceCycleTimerRef.current) {
+      clearInterval(diceCycleTimerRef.current);
+      diceCycleTimerRef.current = null;
+    }
+    if (diceDoneTimerRef.current) {
+      clearTimeout(diceDoneTimerRef.current);
+      diceDoneTimerRef.current = null;
+    }
+    setDiceAnimating(false);
+    setDiceAnimValue(null);
+  }, []);
+
+  const startDiceAnimation = useCallback(
+    (finalValue, onComplete) => {
+      if (diceCycleTimerRef.current) clearInterval(diceCycleTimerRef.current);
+      if (diceDoneTimerRef.current) clearTimeout(diceDoneTimerRef.current);
+
+      let last = Math.floor(Math.random() * 6) + 1;
+      setDiceAnimating(true);
+      setDiceAnimValue(last);
+      setDiceAnimKey((k) => k + 1);
+      playSound('dice');
+
+      diceCycleTimerRef.current = setInterval(() => {
+        let next = Math.floor(Math.random() * 6) + 1;
+        if (next === last) next = (next % 6) + 1;
+        last = next;
+        setDiceAnimValue(next);
+      }, 75);
+
+      diceDoneTimerRef.current = setTimeout(() => {
+        if (diceCycleTimerRef.current) {
+          clearInterval(diceCycleTimerRef.current);
+          diceCycleTimerRef.current = null;
+        }
+        diceDoneTimerRef.current = null;
+        setDiceAnimating(false);
+        setDiceAnimValue(null);
+        if (Number.isInteger(finalValue) && finalValue >= 1 && finalValue <= 6) {
+          setLocalLastRoll((prev) => (prev === finalValue ? prev : finalValue));
+        }
+        onComplete?.();
+      }, 620);
+    },
+    []
+  );
+
+  const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => clearTimeout(id));
     timersRef.current = [];
-  };
+    stopDiceAnim();
+  }, [stopDiceAnim]);
 
-  useEffect(() => () => clearTimers(), []);
+  useEffect(() => () => clearTimers(), [clearTimers]);
 
   useEffect(() => {
     prevStatusRef.current = onlineRoom?.status ?? null;
@@ -271,7 +444,7 @@ export default function LudoGame({
           (updated?.state?.dice !== null && updated?.state?.dice !== undefined) ||
           banner.includes('ROLLED')
         ) {
-          playSound('dice');
+          // Dice SFX is played by startDiceAnimation when lastRollSeq advances.
         } else {
           playSound('move');
         }
@@ -475,8 +648,12 @@ export default function LudoGame({
       return undefined;
     }
 
+    if (diceAnimating) {
+      return undefined;
+    }
+
     let cancelled = false;
-    const delayMs = currentUserId === firstHumanOnlineId ? 650 : 1800;
+    const delayMs = currentUserId === firstHumanOnlineId ? 680 : 1800;
     const timerId = setTimeout(async () => {
       if (cancelled || botSteppingRef.current) return;
       botSteppingRef.current = true;
@@ -509,6 +686,7 @@ export default function LudoGame({
     currentUserId,
     firstHumanOnlineId,
     onlineMoveCount,
+    diceAnimating,
     callLudoServer,
     applyOnlineRoom,
   ]);
@@ -533,9 +711,12 @@ export default function LudoGame({
       humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
     if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
     clearTimers();
+    localConsecutiveSixesRef.current = 0;
+    autoMoveFiredKeyRef.current = null;
     setPlayers(initialized);
     setTurnIdx(0);
     setDice(null);
+    setLocalLastRoll(null);
     setMovableTokens([]);
     setEventBanner('');
     setRolling(false);
@@ -543,12 +724,32 @@ export default function LudoGame({
     setPhase('PLAYING');
   };
 
+  const onlineLastRollSeq = Number(onlineState.lastRollSeq) || 0;
+  const onlineLastRollRaw = Number(onlineState.lastRoll);
+  const onlineLastRoll =
+    Number.isInteger(onlineLastRollRaw) && onlineLastRollRaw >= 1 && onlineLastRollRaw <= 6
+      ? onlineLastRollRaw
+      : null;
+
+  useEffect(() => {
+    if (!isOnline || phase !== 'PLAYING' || !onlineRoomCode) return;
+    if (prevRollRoomCodeRef.current !== onlineRoomCode) {
+      prevRollRoomCodeRef.current = onlineRoomCode;
+      prevRollSeqRef.current = onlineLastRollSeq;
+      return;
+    }
+    if (onlineLastRollSeq > prevRollSeqRef.current && onlineLastRoll !== null) {
+      prevRollSeqRef.current = onlineLastRollSeq;
+      startDiceAnimation(onlineLastRoll);
+    }
+  }, [isOnline, phase, onlineRoomCode, onlineLastRollSeq, onlineLastRoll, startDiceAnimation]);
+
   const commitTokenMove = useCallback(
     (currentPlayers, curTurnIdx, tokenIdx, rolledValue) => {
       const actor = currentPlayers[curTurnIdx];
       const fromStep = actor.tokens[tokenIdx];
       const seq = getStepSequence(fromStep, rolledValue);
-      const { nextPlayers, captured, capturedNames, reachedHome, won, extraTurn } =
+      const { nextPlayers, captured, capturedNames, capturedCount, reachedHome, won, extraTurn } =
         applyTokenMove(currentPlayers, curTurnIdx, tokenIdx, rolledValue);
 
       setAnimating(true);
@@ -574,16 +775,23 @@ export default function LudoGame({
         setDice(null);
 
         if (reachedHome) setEventBanner(`HOME! ${actor.name} SCORED A TOKEN`);
-        else if (captured) setEventBanner(`CUT! ${actor.name} CAPTURED ${capturedNames.join(', ')}`);
-        else if (extraTurn) setEventBanner(`EXTRA TURN FOR ${actor.name}`);
+        else if (captured) {
+          setEventBanner(
+            capturedCount > 1
+              ? `CUT! ${actor.name} CAPTURED ${capturedCount} TOKENS (${capturedNames.join(', ')})`
+              : `CUT! ${actor.name} CAPTURED ${capturedNames.join(', ')}`
+          );
+        } else if (extraTurn) setEventBanner(`EXTRA TURN FOR ${actor.name}`);
         else setEventBanner('');
 
         if (won) {
+          localConsecutiveSixesRef.current = 0;
           setPhase('OVER');
           onMatchEnd?.(!actor.isBot);
         } else {
           playSound(captured || reachedHome ? 'capture' : 'move');
           if (!extraTurn) {
+            localConsecutiveSixesRef.current = 0;
             setTurnIdx((curTurnIdx + 1) % nextPlayers.length);
           }
         }
@@ -597,7 +805,7 @@ export default function LudoGame({
     if (phase !== 'PLAYING') return;
 
     if (isOnline) {
-      if (!onlineRoomCode || !isMyOnlineTurn || activeDice !== null || onlineBusy) return;
+      if (!onlineRoomCode || !isMyOnlineTurn || activeDice !== null || onlineBusy || diceAnimating) return;
       setOnlineBusy(true);
       setOnlineError('');
       setRolling(true);
@@ -618,34 +826,57 @@ export default function LudoGame({
     }
 
     const localCurrent = players[turnIdx];
-    if (!localCurrent || rolling || animating || dice !== null) return;
+    if (!localCurrent || rolling || animating || diceAnimating || dice !== null) return;
     setRolling(true);
-    playSound('dice');
     const rolled = Math.floor(Math.random() * 6) + 1;
 
-    const id = setTimeout(() => {
+    startDiceAnimation(rolled, () => {
       setRolling(false);
+      setLocalLastRoll(rolled);
       setDice(rolled);
+
+      if (rolled === 6 && localConsecutiveSixesRef.current >= 2) {
+        localConsecutiveSixesRef.current = 0;
+        setEventBanner(`${localCurrent.name} ROLLED 6 (3RD IN A ROW) \u2014 TURN FORFEITED`);
+        const nextId = setTimeout(() => {
+          setDice(null);
+          setTurnIdx((prev) => (prev + 1) % players.length);
+        }, 850);
+        timersRef.current.push(nextId);
+        return;
+      }
+
       const movable = getMovableTokens(localCurrent.tokens, rolled);
 
       if (movable.length === 0) {
+        localConsecutiveSixesRef.current = 0;
         setEventBanner(`${localCurrent.name} ROLLED ${rolled} \u2014 NO MOVES`);
         const nextId = setTimeout(() => {
           setDice(null);
           setTurnIdx((prev) => (prev + 1) % players.length);
-        }, 700);
+        }, 800);
         timersRef.current.push(nextId);
-      } else if (localCurrent.isBot) {
-        const pick = chooseBestBotToken(players, turnIdx, movable, rolled);
-        const botId = setTimeout(() => {
-          commitTokenMove(players, turnIdx, pick, rolled);
-        }, 450);
-        timersRef.current.push(botId);
       } else {
-        setMovableTokens(movable);
+        localConsecutiveSixesRef.current =
+          rolled === 6 ? localConsecutiveSixesRef.current + 1 : 0;
+
+        if (localCurrent.isBot) {
+          const pick = chooseBestBotToken(players, turnIdx, movable, rolled);
+          const botId = setTimeout(() => {
+            commitTokenMove(players, turnIdx, pick, rolled);
+          }, 480);
+          timersRef.current.push(botId);
+        } else if (shouldAutoSelectToken(localCurrent.tokens, movable)) {
+          setEventBanner(`${localCurrent.name} ROLLED ${rolled} \u2014 AUTO-MOVING`);
+          const autoId = setTimeout(() => {
+            commitTokenMove(players, turnIdx, movable[0], rolled);
+          }, 480);
+          timersRef.current.push(autoId);
+        } else {
+          setMovableTokens(movable);
+        }
       }
-    }, 360);
-    timersRef.current.push(id);
+    });
   }, [
     phase,
     isOnline,
@@ -653,6 +884,7 @@ export default function LudoGame({
     isMyOnlineTurn,
     activeDice,
     onlineBusy,
+    diceAnimating,
     callLudoServer,
     applyOnlineRoom,
     rolling,
@@ -660,42 +892,75 @@ export default function LudoGame({
     dice,
     players,
     turnIdx,
+    startDiceAnimation,
     commitTokenMove,
   ]);
 
-  const handleOnlineTokenClick = async (tokenIdx) => {
-    if (!isOnline || !onlineRoomCode || !isMyOnlineTurn || onlineBusy) return;
-    if (!onlineMovable.includes(tokenIdx)) return;
-    setOnlineBusy(true);
-    setOnlineError('');
-    const res = await callLudoServer({
-      action: 'move',
-      code: onlineRoomCode,
-      tokenIdx,
-    });
-    setOnlineBusy(false);
-    if (!res?.ok) {
-      if (res?.error === 'account_banned') {
-        setOnlineError('Your account has been suspended.');
-        onSyncWalletRef.current?.();
+  const submitOnlineMove = useCallback(
+    async (tokenIdx) => {
+      if (!isOnline || !onlineRoomCode || !isMyOnlineTurn || onlineBusy) return;
+      setOnlineBusy(true);
+      setOnlineError('');
+      const res = await callLudoServer({
+        action: 'move',
+        code: onlineRoomCode,
+        tokenIdx,
+      });
+      setOnlineBusy(false);
+      if (!res?.ok) {
+        if (res?.error === 'account_banned') {
+          setOnlineError('Your account has been suspended.');
+          onSyncWalletRef.current?.();
+          return;
+        }
+        setOnlineError('Move rejected by server.');
         return;
       }
-      setOnlineError('Move rejected by server.');
-      return;
-    }
-    applyOnlineRoom(res.room);
+      applyOnlineRoom(res.room);
+    },
+    [isOnline, onlineRoomCode, isMyOnlineTurn, onlineBusy, callLudoServer, applyOnlineRoom]
+  );
+
+  const handleOnlineTokenClick = (tokenIdx) => {
+    if (!onlineMovable.includes(tokenIdx) || diceAnimating) return;
+    submitOnlineMove(tokenIdx);
   };
+
+  const onlineAutoTokenIdx =
+    isOnline &&
+    phase === 'PLAYING' &&
+    onlineRoomStatus === 'playing' &&
+    isMyOnlineTurn &&
+    activeDice !== null &&
+    !diceAnimating &&
+    !onlineBusy &&
+    shouldAutoSelectToken(currentPlayer?.tokens, onlineMovable)
+      ? onlineMovable[0]
+      : null;
+
+  useEffect(() => {
+    if (onlineAutoTokenIdx === null || !onlineRoomCode) return undefined;
+    const key = `${onlineRoomCode}:${onlineMoveCount}`;
+    if (autoMoveFiredKeyRef.current === key) return undefined;
+
+    const timerId = setTimeout(() => {
+      autoMoveFiredKeyRef.current = key;
+      submitOnlineMove(onlineAutoTokenIdx);
+    }, 480);
+
+    return () => clearTimeout(timerId);
+  }, [onlineAutoTokenIdx, onlineRoomCode, onlineMoveCount, submitOnlineMove]);
 
   useEffect(() => {
     if (isOnline || phase !== 'PLAYING' || players.length === 0) return;
     const cur = players[turnIdx];
-    if (!cur.isBot || rolling || animating || dice !== null) return;
+    if (!cur.isBot || rolling || animating || diceAnimating || dice !== null) return;
 
     const id = setTimeout(() => {
       handleRollDice();
     }, 550);
     timersRef.current.push(id);
-  }, [isOnline, phase, players, turnIdx, rolling, animating, dice, handleRollDice]);
+  }, [isOnline, phase, players, turnIdx, rolling, animating, diceAnimating, dice, handleRollDice]);
 
   if (phase === 'ONLINE_LOBBY') {
     return (
@@ -913,13 +1178,25 @@ export default function LudoGame({
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
         <DiceFace
-          value={activeDice}
-          rolling={rolling || onlineBusy}
+          value={
+            diceAnimating
+              ? diceAnimValue
+              : isOnline
+                ? activeDice !== null && activeDice !== undefined
+                  ? activeDice
+                  : onlineLastRoll
+                : dice !== null && dice !== undefined
+                  ? dice
+                  : localLastRoll
+          }
+          rolling={diceAnimating}
+          animKey={diceAnimKey}
           color={currentPlayer?.color || '#3b82f6'}
           disabled={
             phase !== 'PLAYING' ||
             rolling ||
             animating ||
+            diceAnimating ||
             onlineBusy ||
             activeDice !== null ||
             (isOnline ? !isMyOnlineTurn : currentPlayer?.isBot)
@@ -1006,10 +1283,10 @@ export default function LudoGame({
             else if (r > 8 && c > 8) bg = '#facc1533';
             else if (r > 8 && c < 6) bg = '#3b82f633';
             else if (inCenter) bg = '#1e293b';
-            else if (r === 7 && c >= 1 && c <= 5) bg = '#f43f5e';
-            else if (c === 7 && r >= 1 && r <= 5) bg = '#22c55e';
-            else if (r === 7 && c >= 9 && c <= 13) bg = '#facc15';
-            else if (c === 7 && r >= 9 && r <= 13) bg = '#3b82f6';
+            else if (r === 7 && c >= 1 && c <= 5) bg = '#f43f5eb3';
+            else if (c === 7 && r >= 1 && r <= 5) bg = '#22c55eb3';
+            else if (r === 7 && c >= 9 && c <= 13) bg = '#facc15b3';
+            else if (c === 7 && r >= 9 && r <= 13) bg = '#3b82f6b3';
             else if (START_COORD_COLORS[key]) bg = `${START_COORD_COLORS[key]}66`;
 
             const cellTokens = tokensByCoord.get(key) || [];
@@ -1026,24 +1303,27 @@ export default function LudoGame({
                   justifyContent: 'center',
                   minWidth: 0,
                   minHeight: 0,
+                  overflow: cellTokens.length === 1 ? 'visible' : 'hidden',
                 }}
               >
                 {SAFE_COORD_KEYS.has(key) && cellTokens.length === 0 && (
-                  <span style={{ fontSize: 'clamp(7px, 2vw, 11px)', color: '#f8fafc', opacity: 0.75, pointerEvents: 'none' }}>
+                  <span style={{ fontSize: 'clamp(7px, 2vw, 11px)', color: '#f8fafc', opacity: 0.78, pointerEvents: 'none' }}>
                     {'\u2605'}
                   </span>
                 )}
-                {cellTokens.map((tok) => {
+                {cellTokens.map((tok, slotIdx) => {
                   const isLocalMovable =
                     !isOnline && tok.pIdx === turnIdx && movableTokens.includes(tok.tIdx);
                   const isRemoteMovable =
-                    isOnline && tok.pIdx === activeTurnIdx && onlineMovable.includes(tok.tIdx);
+                    isOnline && tok.pIdx === activeTurnIdx && !diceAnimating && onlineMovable.includes(tok.tIdx);
                   const canMove = isLocalMovable || isRemoteMovable;
+                  const slot = getCellPawnSlot(cellTokens.length, slotIdx);
                   return (
                     <button
                       key={`${tok.pIdx}-${tok.tIdx}`}
                       type="button"
                       disabled={!canMove}
+                      className={canMove ? 'ludo-pawn-movable' : undefined}
                       onClick={() => {
                         if (isOnline) {
                           handleOnlineTokenClick(tok.tIdx);
@@ -1051,19 +1331,28 @@ export default function LudoGame({
                           commitTokenMove(players, turnIdx, tok.tIdx, dice);
                         }
                       }}
+                      title={`${tok.name} pawn ${tok.tIdx + 1}`}
                       aria-label={`${tok.name} token ${tok.tIdx + 1}`}
                       style={{
-                        width: '78%',
-                        height: '78%',
-                        borderRadius: '50%',
-                        background: tok.color,
-                        border: canMove ? '2px solid #ffffff' : '2px solid #0b1021',
-                        boxShadow: canMove ? '0 0 8px #ffffff' : 'none',
+                        position: 'absolute',
+                        left: `${slot.left}%`,
+                        top: `${slot.top}%`,
+                        width: `${slot.w}%`,
+                        height: `${slot.h}%`,
+                        transform: 'translate(-50%, -50%)',
+                        zIndex: canMove ? 20 + slotIdx : 2 + slotIdx,
+                        background: 'transparent',
+                        border: 'none',
                         cursor: canMove ? 'pointer' : 'default',
                         padding: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         touchAction: 'manipulation',
                       }}
-                    />
+                    >
+                      <LudoPawnIcon color={tok.color} canMove={canMove} />
+                    </button>
                   );
                 })}
               </div>

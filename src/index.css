@@ -550,3 +550,25 @@ svg {
     width: 100%;
   }
 }
+
+@keyframes ludoDiceRoll {
+  0%   { transform: rotate(0deg) scale(1); }
+  20%  { transform: rotate(-18deg) translateY(-6px) scale(1.08); }
+  40%  { transform: rotate(16deg) translateY(-10px) scale(1.12); }
+  60%  { transform: rotate(-14deg) translateY(-4px) scale(1.08); }
+  80%  { transform: rotate(10deg) translateY(-2px) scale(1.04); }
+  100% { transform: rotate(0deg) translateY(0) scale(1); }
+}
+
+.ludo-dice-rolling {
+  animation: ludoDiceRoll 0.62s cubic-bezier(0.25, 0.85, 0.35, 1) both;
+}
+
+@keyframes ludoPawnPulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50%      { transform: translate(-50%, -58%) scale(1.09); }
+}
+
+.ludo-pawn-movable {
+  animation: ludoPawnPulse 0.72s ease-in-out infinite;
+}
