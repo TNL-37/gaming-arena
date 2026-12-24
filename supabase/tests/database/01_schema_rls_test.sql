@@ -24,7 +24,7 @@ select ok(exists (select 1 from pg_class c join pg_namespace n on n.oid = c.reln
 select ok(exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'blocked_usernames' and c.relrowsecurity), 'RLS enabled on blocked_usernames');
 
 -- 17..19: Key read policies exist
-select ok(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' and policyname = 'Profiles are viewable by everyone'), 'profiles SELECT policy exists');
+select ok(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' and policyname = 'Users can view their own profile' and cmd = 'SELECT' and roles = array['authenticated']::name[]), 'profiles SELECT policy is authenticated self-only');
 select ok(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'leaderboard_scores' and policyname = 'Leaderboards are viewable by everyone'), 'leaderboard_scores SELECT policy exists');
 select ok(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'game_rooms' and policyname = 'Rooms are viewable by authenticated users'), 'game_rooms SELECT policy exists');
 
