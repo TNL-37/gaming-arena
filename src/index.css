@@ -292,24 +292,32 @@ svg {
 /* Dedicated Game Page Shell */
 .game-page {
   width: 100%;
-  max-width: 980px;
+  max-width: 1200px;
   margin: 0 auto;
   padding:
-    clamp(12px, 3vw, 24px)
-    calc(clamp(8px, 2.5vw, 20px) + env(safe-area-inset-right, 0px))
+    clamp(12px, 2.5vw, 22px)
+    calc(clamp(8px, 2vw, 20px) + env(safe-area-inset-right, 0px))
     calc(48px + env(safe-area-inset-bottom, 0px))
-    calc(clamp(8px, 2.5vw, 20px) + env(safe-area-inset-left, 0px));
+    calc(clamp(8px, 2vw, 20px) + env(safe-area-inset-left, 0px));
 }
 
 .game-page-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
-  margin-bottom: clamp(14px, 3vw, 24px);
-  padding-bottom: 12px;
+  margin-bottom: clamp(10px, 2.2vw, 20px);
+  padding-bottom: 10px;
   border-bottom: 4px solid #263566;
+}
+
+.game-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
 }
 
 .back-btn {
@@ -341,7 +349,7 @@ svg {
   max-width: 100%;
   background: var(--bg-panel);
   border: 4px solid #334a8a;
-  padding: clamp(10px, 3vw, 28px);
+  padding: clamp(10px, 2.4vw, 24px);
   min-height: min(420px, 60vh);
   display: flex;
   flex-direction: column;
@@ -668,5 +676,321 @@ svg {
 @media (display-mode: standalone) {
   .pwa-install-btn {
     display: none;
+  }
+}
+
+/* ============================================================================
+   Responsive Auto-Fit Boards & Fullscreen Game Mode
+   ============================================================================ */
+:root {
+  --game-board-size: min(92vw, 560px, max(240px, calc(100dvh - 280px)));
+  --game-board-size-stacked: min(92vw, 580px, max(240px, calc(100dvh - 290px)));
+  --game-ms-max-h: max(220px, calc(100dvh - 270px));
+  --game-solitaire-w: min(94vw, 780px);
+  --solitaire-step: clamp(16px, 3.8vw, 24px);
+  --solitaire-card-h: clamp(68px, 18vw, 128px);
+}
+
+.game-auto-layout {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "top"
+    "board"
+    "bottom";
+  justify-items: center;
+  align-items: center;
+  gap: clamp(10px, 2vw, 16px);
+}
+
+.game-hud-top {
+  grid-area: top;
+  width: 100%;
+  max-width: var(--game-board-size);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-board-slot {
+  grid-area: board;
+  width: var(--game-board-size);
+  max-width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.game-hud-bottom {
+  grid-area: bottom;
+  width: 100%;
+  max-width: var(--game-board-size);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.game-stacked-flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(10px, 2vw, 16px);
+  width: 100%;
+}
+
+.game-board-frame {
+  container-type: inline-size;
+}
+
+.chess-piece-glyph {
+  font-size: clamp(22px, 8.2vw, 38px);
+  font-size: clamp(18px, 8.8cqw, 72px);
+}
+
+.tile-2048-val {
+  font-size: clamp(14px, 4.5vw, 22px);
+  font-size: clamp(12px, 6.2cqw, 46px);
+}
+
+.tile-2048-val.mid {
+  font-size: clamp(11px, 3.8vw, 18px);
+  font-size: clamp(10px, 5cqw, 36px);
+}
+
+.tile-2048-val.big {
+  font-size: clamp(9px, 3vw, 14px);
+  font-size: clamp(9px, 4cqw, 28px);
+}
+
+.sudoku-cell-btn {
+  font-size: clamp(10px, 3.2vw, 15px);
+  font-size: clamp(10px, 5.2cqw, 36px);
+}
+
+.ms-cell-btn {
+  font-size: clamp(9px, 2.5vw, 14px);
+}
+
+.solitaire-card-face {
+  font-size: clamp(7px, 2vw, 13px);
+}
+
+.solitaire-card-suit {
+  font-size: clamp(13px, 3.6vw, 26px);
+}
+
+.room-chat-anchor-btn {
+  left: calc(14px + env(safe-area-inset-left, 0px)) !important;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+.room-chat-anchor-panel {
+  left: calc(14px + env(safe-area-inset-left, 0px)) !important;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
+  max-height: min(380px, calc(100dvh - 80px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))) !important;
+}
+
+/* Fullscreen Game Mode (no z-index/transform on wrappers so fixed RoomChat and modals layer cleanly) */
+html.game-fullscreen-active,
+html.game-fullscreen-active body {
+  overflow: hidden;
+  height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html.game-fullscreen-active .arcade-topbar {
+  display: none !important;
+}
+
+html.game-fullscreen-active .toast-banner {
+  display: none !important;
+}
+
+html.game-fullscreen-active .game-page .toast-banner {
+  display: block !important;
+  top: calc(54px + env(safe-area-inset-top, 0px)) !important;
+}
+
+html.game-fullscreen-active {
+  --game-board-size: min(calc(100vw - 24px), max(240px, calc(100dvh - 205px)), 820px);
+  --game-board-size-stacked: min(calc(100vw - 24px), max(240px, calc(100dvh - 195px)), 820px);
+  --game-ms-max-h: max(220px, calc(100dvh - 185px));
+  --game-solitaire-w: min(calc(100vw - 24px), 1080px);
+}
+
+html.game-fullscreen-active .game-page {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding:
+    calc(6px + env(safe-area-inset-top, 0px))
+    calc(8px + env(safe-area-inset-right, 0px))
+    calc(6px + env(safe-area-inset-bottom, 0px))
+    calc(8px + env(safe-area-inset-left, 0px));
+  overflow: hidden;
+}
+
+html.game-fullscreen-active .game-page-header {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom-width: 3px;
+  gap: 6px;
+}
+
+html.game-fullscreen-active .game-page-title {
+  order: 0;
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: clamp(9px, 2.2vw, 14px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html.game-fullscreen-active .back-btn,
+html.game-fullscreen-active .game-header-actions .pixel-tab-sm {
+  font-size: clamp(7px, 1.6vw, 9px);
+  padding: 6px 8px;
+}
+
+html.game-fullscreen-active .game-header-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+html.game-fullscreen-active .game-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-width: 3px;
+  padding: clamp(6px, 1.4vw, 16px);
+  padding-bottom: calc(clamp(6px, 1.4vw, 16px) + 46px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  justify-content: center;
+  justify-content: safe center;
+}
+
+/* Landscape short screens (phones/tablets rotated horizontally) */
+@media (orientation: landscape) and (max-height: 600px) {
+  :root {
+    --game-board-size: min(56vw, max(190px, calc(100dvh - 150px)));
+    --game-board-size-stacked: min(88vw, max(190px, calc(100dvh - 185px)));
+    --game-ms-max-h: max(180px, calc(100dvh - 165px));
+    --solitaire-step: clamp(12px, 3vh, 18px);
+    --solitaire-card-h: clamp(56px, 16vh, 92px);
+  }
+
+  .game-page-header {
+    flex-wrap: nowrap;
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+  }
+
+  .game-page-title {
+    order: 0;
+    width: auto;
+    flex: 1 1 auto;
+    font-size: clamp(10px, 2.2vw, 14px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .game-stage {
+    min-height: 0;
+    padding: 8px 12px;
+  }
+
+  .game-auto-layout {
+    grid-template-columns: var(--game-board-size) minmax(200px, 340px);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "board top"
+      "board bottom";
+    justify-content: center;
+    align-items: start;
+    gap: 8px 18px;
+  }
+
+  .game-hud-top,
+  .game-hud-bottom {
+    max-width: 100%;
+    align-self: stretch;
+    justify-content: flex-start;
+  }
+
+  .game-hud-top {
+    justify-content: flex-end;
+  }
+
+  html.game-fullscreen-active {
+    --game-board-size: min(58vw, max(200px, calc(100dvh - 78px)));
+    --game-board-size-stacked: min(88vw, max(190px, calc(100dvh - 140px)));
+    --game-ms-max-h: max(180px, calc(100dvh - 120px));
+  }
+
+  html.game-fullscreen-active .game-stage {
+    padding-bottom: 10px;
+  }
+}
+
+/* Fullscreen landscape on taller screens (laptops, desktops, large tablets) */
+@media (orientation: landscape) and (min-height: 601px) {
+  html.game-fullscreen-active {
+    --game-board-size: min(60vw, calc(100dvh - 108px), 800px);
+    --game-board-size-stacked: min(92vw, calc(100dvh - 195px), 780px);
+    --game-ms-max-h: max(300px, calc(100dvh - 180px));
+  }
+
+  html.game-fullscreen-active .game-auto-layout {
+    grid-template-columns: var(--game-board-size) minmax(240px, 360px);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "board top"
+      "board bottom";
+    justify-content: center;
+    align-items: start;
+    gap: 14px 28px;
+  }
+
+  html.game-fullscreen-active .game-hud-top,
+  html.game-fullscreen-active .game-hud-bottom {
+    max-width: 100%;
+  }
+
+  html.game-fullscreen-active .game-stage {
+    padding-bottom: 18px;
+  }
+}
+
+/* Narrow portrait fullscreen header wrap safety */
+@media (max-width: 520px) {
+  html.game-fullscreen-active .game-page-header {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  html.game-fullscreen-active .game-page-title {
+    order: -1;
+    flex-basis: 100%;
+    text-align: center;
+    font-size: clamp(9px, 3.2vw, 12px);
+  }
+
+  html.game-fullscreen-active {
+    --game-board-size: min(calc(100vw - 20px), max(240px, calc(100dvh - 235px)));
+    --game-board-size-stacked: min(calc(100vw - 20px), max(240px, calc(100dvh - 230px)));
   }
 }

@@ -47,11 +47,13 @@ export default function GameShell({
   const [ticketErrorMsg, setTicketErrorMsg] = useState('');
   const [entered, setEntered] = useState(false);
   const [gameKey, setGameKey] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const mountedRef = useRef(true);
   const pendingTicketRef = useRef(null);
   const hasSettledMatchRef = useRef(false);
   const signInTimerRef = useRef(null);
+  const enteredNativeFsRef = useRef(false);
 
   const handleLockedSignIn = useCallback(() => {
     playSound('locked');
@@ -84,14 +86,93 @@ export default function GameShell({
     return () => clearTimeout(id);
   }, [entryError]);
 
+  const exitFullscreenMode = useCallback(() => {
+    enteredNativeFsRef.current = false;
+    setIsFullscreen(false);
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (typeof exit === 'function' && (document.fullscreenElement || document.webkitFullscreenElement)) {
+      try {
+        exit.call(document)?.catch?.(() => {});
+      } catch {
+        // Ignore fullscreen exit errors
+      }
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      exitFullscreenMode();
+      return;
+    }
+    setIsFullscreen(true);
+    const rootEl = document.documentElement;
+    const req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (typeof req === 'function') {
+      try {
+        const res = req.call(rootEl);
+        if (res && typeof res.then === 'function') {
+          res.then(() => {
+            enteredNativeFsRef.current = true;
+          }).catch(() => {
+            enteredNativeFsRef.current = false;
+          });
+        } else {
+          enteredNativeFsRef.current = true;
+        }
+      } catch {
+        enteredNativeFsRef.current = false;
+      }
+    }
+  }, [isFullscreen, exitFullscreenMode]);
+
   useEffect(() => {
-    if (!showHelp) return;
+    document.documentElement.classList.toggle('game-fullscreen-active', isFullscreen);
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const nativeActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!nativeActive && enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      document.documentElement.classList.remove('game-fullscreen-active');
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exit === 'function' && (document.fullscreenElement || document.webkitFullscreenElement)) {
+        try {
+          exit.call(document)?.catch?.(() => {});
+        } catch {
+          // Ignore fullscreen exit errors
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showHelp && !isFullscreen) return;
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setShowHelp(false);
+      if (e.key !== 'Escape') return;
+      if (showHelp) {
+        setShowHelp(false);
+        return;
+      }
+      if (
+        isFullscreen &&
+        !document.querySelector('.modal-backdrop') &&
+        !e.target?.closest?.('.room-chat-anchor-panel')
+      ) {
+        exitFullscreenMode();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showHelp]);
+  }, [showHelp, isFullscreen, exitFullscreenMode]);
 
   const handleConsumeTicket = useCallback(
     (rawMode = 'default', meta = null) => {
@@ -487,14 +568,29 @@ export default function GameShell({
         <h1 className="game-page-title" style={{ color: game.color }}>
           {game.icon} {game.title}
         </h1>
-        <button
-          type="button"
-          className="pixel-tab pixel-tab-sm"
-          style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
-          onClick={() => setShowHelp(true)}
-        >
-          ? HOW TO PLAY
-        </button>
+        <div className="game-header-actions">
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            style={{ borderColor: '#22d3ee', color: '#22d3ee' }}
+            onClick={() => setShowHelp(true)}
+          >
+            ? HOW TO PLAY
+          </button>
+          <button
+            type="button"
+            className="pixel-tab pixel-tab-sm"
+            aria-pressed={isFullscreen}
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            style={{
+              borderColor: isFullscreen ? '#facc15' : '#22c55e',
+              color: isFullscreen ? '#facc15' : '#22c55e',
+            }}
+            onClick={toggleFullscreen}
+          >
+            {isFullscreen ? '\u2921 EXIT FULLSCREEN' : '\u26F6 FULLSCREEN'}
+          </button>
+        </div>
       </div>
 
       {rewardBanner && lockState === 'ready' && (

@@ -372,13 +372,15 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
         ))}
       </div>
 
+      <div className="game-auto-layout">
+      <div className="game-hud-top">
       <div
         style={{
           display: 'flex',
           flexDirection: 'column',
           gap: '6px',
           width: '100%',
-          maxWidth: `${BOARD_PX + 8}px`,
+          maxWidth: '100%',
           fontFamily: 'var(--font-pixel)',
           fontSize: 'clamp(8px, 2.2vw, 10px)',
         }}
@@ -393,8 +395,11 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
         </div>
       </div>
 
+      </div>
+
+      <div className="game-board-slot">
       <div
-        className="swipe-board"
+        className="swipe-board game-board-frame"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -402,7 +407,6 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
         style={{
           position: 'relative',
           width: '100%',
-          maxWidth: `${BOARD_PX + 8}px`,
           border: '4px solid #facc15',
           lineHeight: 0,
           touchAction: 'none',
@@ -412,7 +416,7 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
           ref={canvasRef}
           width={BOARD_PX}
           height={BOARD_PX}
-          style={{ width: '100%', height: 'auto', display: 'block', touchAction: 'none' }}
+          style={{ width: '100%', height: 'auto', display: 'block', imageRendering: 'pixelated', touchAction: 'none' }}
         />
 
         {(status === 'READY' || status === 'PAUSED') && (
@@ -444,7 +448,9 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
           </div>
         )}
       </div>
+      </div>
 
+      <div className="game-hud-bottom">
       <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
         {status === 'PLAYING' && (
           <button
@@ -521,6 +527,8 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
         >
           {'\u25B6'}
         </button>
+      </div>
+      </div>
       </div>
 
       {status === 'OVER' && (

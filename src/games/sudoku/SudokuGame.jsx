@@ -294,13 +294,15 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         ))}
       </div>
 
+      <div className="game-auto-layout">
+      <div className="game-hud-top">
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           width: '100%',
-          maxWidth: '396px',
+          maxWidth: '100%',
           fontFamily: 'var(--font-pixel)',
           fontSize: 'clamp(8px, 2.2vw, 10px)',
           gap: '8px',
@@ -313,12 +315,15 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         <span style={{ color: '#f43f5e' }}>ERR: {mistakes}/{MAX_MISTAKES}</span>
       </div>
 
+      </div>
+
+      <div className="game-board-slot">
       <div
+        className="game-board-frame"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(9, minmax(0, 1fr))',
           width: '100%',
-          maxWidth: '396px',
           background: '#0b1021',
           border: '4px solid #a855f7',
         }}
@@ -342,6 +347,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
             return (
               <button
                 key={`${r}-${c}`}
+                className="sudoku-cell-btn"
                 onClick={() => setSelected([r, c])}
                 style={{
                   width: '100%',
@@ -353,7 +359,6 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
                   background: bg,
                   color: isWrong ? '#f43f5e' : isGiven ? '#f8fafc' : '#22d3ee',
                   fontFamily: 'var(--font-pixel)',
-                  fontSize: 'clamp(10px, 3.2vw, 14px)',
                   lineHeight: 1,
                   border: '1px solid #263566',
                   borderRight: (c + 1) % 3 === 0 && c !== 8 ? '3px solid #a855f7' : '1px solid #263566',
@@ -369,8 +374,10 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
           })
         )}
       </div>
+      </div>
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', width: '100%', maxWidth: '396px' }}>
+      <div className="game-hud-bottom">
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', width: '100%', maxWidth: '100%' }}>
         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
           <button
             key={n}
@@ -404,6 +411,8 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         >
           HINT ({hintsLeft})
         </button>
+      </div>
+      </div>
       </div>
 
       {won && (

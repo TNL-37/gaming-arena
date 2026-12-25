@@ -914,7 +914,7 @@ export default function ChessGame({
           alignItems: 'center',
           gap: '8px',
           width: '100%',
-          maxWidth: '460px',
+          maxWidth: '100%',
           background: bg,
           border: `3px solid ${borderColor}`,
           padding: '8px 12px',
@@ -946,7 +946,9 @@ export default function ChessGame({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', width: '100%' }}>
+    <>
+    <div className="game-auto-layout">
+      <div className="game-hud-top">
       {isOnline && onlineRoom && (
         <div
           style={{
@@ -956,7 +958,7 @@ export default function ChessGame({
             flexWrap: 'wrap',
             gap: '8px',
             width: '100%',
-            maxWidth: '460px',
+            maxWidth: '100%',
             background: '#0b1021',
             border: '2px solid #22d3ee',
             padding: '7px 12px',
@@ -979,7 +981,7 @@ export default function ChessGame({
         <div
           style={{
             width: '100%',
-            maxWidth: '460px',
+            maxWidth: '100%',
             background: '#451a03',
             border: '2px solid #facc15',
             color: '#fef08a',
@@ -1017,13 +1019,16 @@ export default function ChessGame({
         </div>
       )}
 
+      </div>
+
+      <div className="game-board-slot">
       <div
+        className="game-board-frame"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
           gridTemplateRows: 'repeat(8, minmax(0, 1fr))',
           width: '100%',
-          maxWidth: '460px',
           aspectRatio: '1 / 1',
           border: `4px solid ${isOnline ? '#22d3ee' : '#10b981'}`,
           boxShadow: '0 8px 0 rgba(0,0,0,0.55)',
@@ -1073,8 +1078,8 @@ export default function ChessGame({
               >
                 {piece && (
                   <span
+                    className="chess-piece-glyph"
                     style={{
-                      fontSize: 'clamp(22px, 8.2vw, 38px)',
                       lineHeight: 1,
                       pointerEvents: 'none',
                       color: piece.color === 'w' ? '#ffffff' : '#0f172a',
@@ -1117,7 +1122,9 @@ export default function ChessGame({
           })
         )}
       </div>
+      </div>
 
+      <div className="game-hud-bottom">
       {isOnline && onlineRoom && renderClockBar(myOnlineSeat, myClockMs, isMyOnlineTurn && phase === 'PLAYING', 'you')}
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -1183,14 +1190,14 @@ export default function ChessGame({
       {activeHistory.length > 0 && (
         <div
           style={{
-            maxWidth: '460px',
+            maxWidth: '100%',
             width: '100%',
             background: '#0b1021',
             border: '2px solid #334155',
             padding: '8px 10px',
             fontSize: 'clamp(14px, 3vw, 16px)',
             color: '#cbd5e1',
-            maxHeight: '72px',
+            maxHeight: '96px',
             overflowY: 'auto',
           }}
         >
@@ -1202,6 +1209,8 @@ export default function ChessGame({
           ))}
         </div>
       )}
+      </div>
+    </div>
 
       {phase === 'OVER' && activeResult && (
         <ResultModal
@@ -1237,6 +1246,6 @@ export default function ChessGame({
           onSyncWallet={onSyncWallet}
         />
       )}
-    </div>
+    </>
   );
 }

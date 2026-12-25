@@ -181,7 +181,9 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+    <>
+    <div className="game-auto-layout">
+      <div className="game-hud-top">
       <div
         style={{
           display: 'flex',
@@ -189,17 +191,18 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           flexWrap: 'wrap',
           gap: '8px',
           width: '100%',
-          maxWidth: '380px',
           fontFamily: 'var(--font-pixel)',
-          fontSize: 'clamp(9px, 2.5vw, 11px)',
+          fontSize: 'clamp(9px, 2.5vw, 12px)',
         }}
       >
         <span style={{ color: '#f43f5e' }}>SCORE: {score}</span>
         <span style={{ color: '#facc15' }}>BEST: {highScore}</span>
       </div>
+      </div>
 
+      <div className="game-board-slot">
       <div
-        className="swipe-board"
+        className="swipe-board game-board-frame"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -213,7 +216,6 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           border: '4px solid #f43f5e',
           padding: 'clamp(6px, 2.5vw, 12px)',
           width: '100%',
-          maxWidth: '380px',
           aspectRatio: '1 / 1',
           touchAction: 'none',
         }}
@@ -223,6 +225,7 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           return (
             <div
               key={idx}
+              className={`tile-2048-val${val >= 1024 ? ' big' : val >= 128 ? ' mid' : ''}`}
               style={{
                 background: style.bg,
                 color: style.text,
@@ -234,12 +237,6 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
                 minHeight: 0,
                 overflow: 'hidden',
                 fontFamily: 'var(--font-pixel)',
-                fontSize:
-                  val >= 1024
-                    ? 'clamp(9px, 3vw, 14px)'
-                    : val >= 128
-                      ? 'clamp(11px, 3.8vw, 17px)'
-                      : 'clamp(14px, 4.5vw, 20px)',
                 userSelect: 'none',
               }}
             >
@@ -248,7 +245,9 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           );
         })}
       </div>
+      </div>
 
+      <div className="game-hud-bottom">
       <button className="pixel-tab" onClick={resetGame}>
         RESTART
       </button>
@@ -298,6 +297,8 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           {'\u25B6'}
         </button>
       </div>
+      </div>
+    </div>
 
       {status === 'WON' && (
         <ResultModal
@@ -323,6 +324,6 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
           onPlayAgain={resetGame}
         />
       )}
-    </div>
+    </>
   );
 }

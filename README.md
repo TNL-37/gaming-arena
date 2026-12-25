@@ -36,6 +36,7 @@ A full-stack retro arcade web app built with **React 19**, **React Router 7**, *
 ### Mobile, PWA & Android App
 - **Installable PWA:** In-app install/share modal (`InstallAppModal` / `usePwaInstall`) with standalone home-screen support via `vite-plugin-pwa`.
 - **Mobile & Touch Controls:** Safe-area layout (`viewport-fit=cover`), live swipe controls for Snake and 2048 with the D-pad hidden on touch-only devices, single-finger scrolling (`overflow-x: clip`, `touch-action: pan-x pan-y`), zoom lock (`maximum-scale=1.0, user-scalable=no`), and Google Translate prompt suppression (`translate="no"`, `notranslate`).
+- **Responsive Auto-Fit & Fullscreen Mode:** Every game in `GameShell` includes a **FULLSCREEN** toggle (native Fullscreen API with CSS viewport fallback for browsers like iOS Safari) that hides the topbar (username, coins, streaks, audio) and global toasts while keeping the game board, in-game controls, **RoomChat**, **How to Play**, **Back to Arena**, and **Exit Fullscreen**. Boards, pieces, tiles, and digits scale automatically across mobile/desktop portrait and landscape layouts using viewport units and CSS container queries.
 - **Android TWA Verification:** `public/.well-known/assetlinks.json` serves Digital Asset Links for `app.vercel.gaming_arena_pro.twa`. Signed `.apk`/`.aab` packages and keystores stay outside this repository.
 
 ## Tech Stack

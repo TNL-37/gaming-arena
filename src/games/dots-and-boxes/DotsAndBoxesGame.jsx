@@ -604,7 +604,6 @@ export default function DotsAndBoxesGame({
   const gridTrack = Array.from({ length: activeGridSize * 2 + 1 }, (_, i) =>
     i % 2 === 0 ? dotTrack : 'minmax(0, 1fr)'
   ).join(' ');
-  const maxBoardPx = activeGridSize * boxPx + (activeGridSize + 1) * dotPx + 28;
 
   const settlement = onlineState.settlement;
   const onlineWon =
@@ -665,7 +664,7 @@ export default function DotsAndBoxesGame({
       : `${rankings[0]?.name} CLAIMS THE BOARD!`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', width: '100%' }}>
+    <div className="game-stacked-flow">
       {isOnline && onlineRoom && (
         <div
           style={{
@@ -725,7 +724,7 @@ export default function DotsAndBoxesGame({
         <div
           style={{
             width: '100%',
-            maxWidth: `${maxBoardPx}px`,
+            maxWidth: 'var(--game-board-size-stacked)',
             background: '#451a03',
             border: '2px solid #facc15',
             color: '#fef08a',
@@ -748,12 +747,13 @@ export default function DotsAndBoxesGame({
       )}
 
       <div
+        className="game-board-frame"
         style={{
           display: 'grid',
           gridTemplateColumns: gridTrack,
           gridTemplateRows: gridTrack,
           width: '100%',
-          maxWidth: `${maxBoardPx}px`,
+          maxWidth: 'var(--game-board-size-stacked)',
           aspectRatio: '1 / 1',
           background: '#0b1021',
           border: `4px solid ${isOnline ? '#22d3ee' : '#ec4899'}`,

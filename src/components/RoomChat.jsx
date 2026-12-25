@@ -170,7 +170,7 @@ export default function RoomChat({
       {!open ? (
         <button
           type="button"
-          className="pixel-tab pixel-tab-sm"
+          className="pixel-tab pixel-tab-sm room-chat-anchor-btn"
           style={{
             position: 'fixed',
             left: '14px',
@@ -192,6 +192,7 @@ export default function RoomChat({
         <div
           role="region"
           aria-label="Room chat"
+          className="room-chat-anchor-panel"
           style={{
             position: 'fixed',
             left: '14px',

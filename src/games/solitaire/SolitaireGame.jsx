@@ -37,6 +37,7 @@ function CardFace({ card, isSelected }) {
 
   return (
     <div
+      className="solitaire-card-face"
       style={{
         width: '100%',
         height: '100%',
@@ -51,7 +52,6 @@ function CardFace({ card, isSelected }) {
         justifyContent: 'space-between',
         alignItems: 'flex-start',
         fontFamily: 'var(--font-pixel)',
-        fontSize: 'clamp(7px, 2.2vw, 12px)',
         lineHeight: 1.1,
         userSelect: 'none',
         WebkitUserSelect: 'none',
@@ -62,7 +62,7 @@ function CardFace({ card, isSelected }) {
         {card.label}
         {card.suit}
       </div>
-      <div style={{ width: '100%', fontSize: 'clamp(13px, 4vw, 22px)', textAlign: 'center' }}>
+      <div className="solitaire-card-suit" style={{ width: '100%', textAlign: 'center' }}>
         {card.suit}
       </div>
     </div>
@@ -235,13 +235,13 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
   const gridStyle = {
     display: 'grid',
     gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-    gap: 'clamp(3px, 1.2vw, 10px)',
+    gap: 'clamp(3px, 1.2vw, 12px)',
     width: '100%',
-    maxWidth: '600px',
+    maxWidth: 'var(--game-solitaire-w)',
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'clamp(8px, 1.8vw, 14px)', width: '100%' }}>
       <div
         style={{
           display: 'flex',
@@ -250,7 +250,7 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
           flexWrap: 'wrap',
           gap: '8px',
           width: '100%',
-          maxWidth: '600px',
+          maxWidth: 'var(--game-solitaire-w)',
           fontFamily: 'var(--font-pixel)',
           fontSize: 'clamp(9px, 2.5vw, 11px)',
         }}
@@ -344,7 +344,7 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
       {/* Tableau */}
       <div style={{ ...gridStyle, paddingBottom: '12px' }}>
         {game.tableau.map((col, colIdx) => {
-          const stackMinHeight = `calc(${Math.max(0, col.length - 1)} * clamp(16px, 4vw, 24px) + clamp(68px, 18vw, 112px))`;
+          const stackMinHeight = `calc(${Math.max(0, col.length - 1)} * var(--solitaire-step) + var(--solitaire-card-h))`;
 
           return (
             <div
@@ -376,7 +376,7 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
 
                 const cardPosStyle = {
                   position: 'absolute',
-                  top: `calc(${cardIdx} * clamp(16px, 4vw, 24px))`,
+                  top: `calc(${cardIdx} * var(--solitaire-step))`,
                   left: 0,
                   width: '100%',
                   aspectRatio: '3 / 4',

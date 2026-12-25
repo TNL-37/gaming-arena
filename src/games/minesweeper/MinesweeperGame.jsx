@@ -73,7 +73,6 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
   const startingRef = useRef(false);
   const currentBestTime = bestTimes[difficulty] ?? null;
 
-  const boardMaxWidth = cols * cellPx + (cols - 1) * 2 + 16;
   const boardMinWidth = cols * 24 + (cols - 1) * 2 + 16;
 
   const resetGame = useCallback(
@@ -200,7 +199,7 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
           flexWrap: 'wrap',
           gap: '8px 12px',
           width: '100%',
-          maxWidth: `${boardMaxWidth}px`,
+          maxWidth: `min(100%, calc(var(--game-ms-max-h) * ${cols / rows}))`,
           fontFamily: 'var(--font-pixel)',
           fontSize: 'clamp(8px, 2.2vw, 10px)',
         }}
@@ -224,7 +223,7 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
           style={{
             display: 'grid',
             gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-            width: `min(100%, ${boardMaxWidth}px)`,
+            width: `min(100%, calc(var(--game-ms-max-h) * ${cols / rows}))`,
             minWidth: `${boardMinWidth}px`,
             margin: '0 auto',
             background: '#0b1021',
@@ -254,6 +253,7 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
               return (
                 <button
                   key={`${r}-${c}`}
+                  className="ms-cell-btn"
                   onClick={() => handleCellClick(r, c)}
                   onContextMenu={(e) => handleRightClick(e, r, c)}
                   style={{
@@ -267,7 +267,7 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
                       ? '1px solid #162044'
                       : '2px outset #3b5296',
                     fontFamily: 'var(--font-pixel)',
-                    fontSize: `clamp(9px, 2.5vw, ${cellPx <= 26 ? '10px' : '12px'})`,
+                    fontSize: `clamp(9px, 2.5vw, ${cellPx <= 26 ? '11px' : '14px'})`,
                     lineHeight: 1,
                     cursor: 'pointer',
                     display: 'flex',

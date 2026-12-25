@@ -1458,7 +1458,7 @@ export default function LudoGame({
     : `${rankings[0]?.name} TAKES 1ST PLACE!`;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px', width: '100%' }}>
+    <div className="game-stacked-flow">
       {isOnline && onlineRoom && (
         <div
           style={{
@@ -1525,7 +1525,7 @@ export default function LudoGame({
         <div
           style={{
             width: '100%',
-            maxWidth: '480px',
+            maxWidth: 'var(--game-board-size-stacked)',
             background: '#451a03',
             border: '2px solid #facc15',
             color: '#fef08a',
@@ -1552,12 +1552,13 @@ export default function LudoGame({
       )}
 
       <div
+        className="game-board-frame"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(15, minmax(0, 1fr))',
           gridTemplateRows: 'repeat(15, minmax(0, 1fr))',
           width: '100%',
-          maxWidth: '480px',
+          maxWidth: 'var(--game-board-size-stacked)',
           aspectRatio: '1 / 1',
           position: 'relative',
           background: '#0b1021',
