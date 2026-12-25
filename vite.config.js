@@ -89,6 +89,28 @@ export default defineConfig({
   ],
   test: {
     exclude: ['**/node_modules/**', '**/.git/**', '**/dist/**', 'e2e/**'],
+    coverage: {
+      provider: 'v8',
+      include: [
+        'src/walletEngine.js',
+        'src/localMatchStorage.js',
+        'src/soundEngine.js',
+        'src/useCoinWallet.js',
+        'src/useRoomPresence.js',
+        'src/components/ResultModal.jsx',
+        'src/components/modals/SignInModal.jsx',
+        'src/games/**/*Engine.js',
+        'src/games/chess/chessTimeControls.js',
+        'supabase/functions/_shared/ludoRules.js',
+        'supabase/functions/_shared/seededRng.js',
+      ],
+      thresholds: {
+        statements: 90,
+        branches: 80,
+        functions: 90,
+        lines: 90,
+      },
+    },
   },
   build: {
     rolldownOptions: {
