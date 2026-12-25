@@ -37,55 +37,64 @@ Deno.test('Snake winning replay reaches >= 100 points and passes server verifica
     R: { x: 1, y: 0 },
   };
 
-  let hitWall = false;
+  let ended = false;
+  let lastDir = 'R';
   const step = (ch: string) => {
-    if (hitWall) return;
+    if (ended) return;
     dirs.push(ch);
+    lastDir = ch;
     const d = deltas[ch];
     const head = { x: snake[0].x + d.x, y: snake[0].y + d.y };
     if (head.x < 0 || head.x >= 20 || head.y < 0 || head.y >= 20) {
-      hitWall = true;
+      ended = true;
       return;
     }
     const ate = food !== null && head.x === food.x && head.y === food.y;
+    const bodyToCheck = ate ? snake : snake.slice(0, -1);
+    if (bodyToCheck.some((seg) => seg.x === head.x && seg.y === head.y)) {
+      ended = true;
+      return;
+    }
     snake = [head, ...snake];
     if (!ate) {
       snake.pop();
     } else {
       score += 10;
       food = spawnTestFood(snake, rng);
+      if (food === null) ended = true;
     }
   };
 
-  const exitStraight = (ch: string) => {
-    while (!hitWall) step(ch);
-  };
+  // Lead-in from (10,10) to (0,0) along the top edge
+  for (let i = 0; i < 9 && score < 100 && !ended; i++) step('R');
+  for (let i = 0; i < 10 && score < 100 && !ended; i++) step('U');
+  for (let i = 0; i < 19 && score < 100 && !ended; i++) step('L');
 
-  for (let i = 0; i < 9 && score < 100; i++) step('R');
-  if (score >= 100 && !hitWall) exitStraight('R');
-  for (let i = 0; i < 10 && score < 100; i++) step('U');
-  if (score >= 100 && !hitWall) exitStraight('U');
-  for (let i = 0; i < 19 && score < 100; i++) step('L');
-  if (score >= 100 && !hitWall) exitStraight('L');
+  // Repeating 400-cell Hamiltonian cycle starting and ending at (0,0)
+  const cycle: string[] = [];
+  for (let i = 0; i < 19; i++) cycle.push('D');
+  cycle.push('R');
+  for (let x = 1; x <= 17; x += 2) {
+    for (let i = 0; i < 18; i++) cycle.push('U');
+    cycle.push('R');
+    for (let i = 0; i < 18; i++) cycle.push('D');
+    cycle.push('R');
+  }
+  for (let i = 0; i < 19; i++) cycle.push('U');
+  for (let i = 0; i < 19; i++) cycle.push('L');
 
-  for (let x = 0; x <= 18 && !hitWall; x++) {
-    const down = x % 2 === 0;
-    const targetSteps = x === 0 ? 19 : 18;
-    const moveCh = down ? 'D' : 'U';
-    for (let s = 0; s < targetSteps && !hitWall; s++) {
-      step(moveCh);
-      if (score >= 100 && !hitWall) exitStraight(moveCh);
-    }
-    if (!hitWall && x < 18) {
-      step('R');
-      if (score >= 100 && !hitWall) exitStraight(down ? 'D' : 'U');
+  for (let lap = 0; lap < 12 && score < 100 && !ended; lap++) {
+    for (const ch of cycle) {
+      if (score >= 100 || ended) break;
+      step(ch);
     }
   }
+  while (!ended) step(lastDir);
 
   const res = verifySnakeReplay(seed, { rle: encodeDirectionRle(dirs) });
   assertEquals(res.verified, true);
   assertEquals(res.won, true);
-  assertEquals(res.score, 100);
+  assertEquals((res.score ?? 0) >= 100, true);
 });
 
 Deno.test('2048 real loss replay is verified with positive or zero score', () => {
