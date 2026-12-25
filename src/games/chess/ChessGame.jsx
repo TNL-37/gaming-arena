@@ -497,10 +497,9 @@ export default function ChessGame({
   };
 
   const handleUndo = () => {
-    if (isOnline || phase !== 'PLAYING' || botThinking || history.length === 0) return;
+    if (isOnline || mode === 'bot' || phase !== 'PLAYING' || botThinking || history.length === 0) return;
     const replay = new Chess();
-    const stepsBack = mode === 'bot' && history.length >= 2 ? 2 : 1;
-    const nextHistory = history.slice(0, history.length - stepsBack);
+    const nextHistory = history.slice(0, history.length - 1);
     nextHistory.forEach((san) => replay.move(san));
     setFen(replay.fen());
     setHistory(nextHistory);
@@ -1122,7 +1121,7 @@ export default function ChessGame({
       {isOnline && onlineRoom && renderClockBar(myOnlineSeat, myClockMs, isMyOnlineTurn && phase === 'PLAYING', 'you')}
 
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
-        {!isOnline && (
+        {!isOnline && mode !== 'bot' && (
           <button
             type="button"
             className="pixel-tab"
