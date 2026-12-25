@@ -596,7 +596,7 @@ export default function DotsAndBoxesGame({
     );
   }
 
-  const { boxPx, dotPx } = activeSizeCfg;
+  const { dotPx } = activeSizeCfg;
   const rankings = getDotsRankings(activePlayers);
   const isTie = rankings.length > 1 && rankings[0].detail === rankings[1].detail;
 
