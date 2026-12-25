@@ -234,6 +234,7 @@ export default function App() {
     syncCloudWallet,
     startGameSession,
     finishGameSession,
+    callSoloServer,
     needsUsername,
   } = useAuth();
 
@@ -974,6 +975,7 @@ export default function App() {
                 onSyncWallet={syncCloudWallet}
                 onStartCloudGame={startGameSession}
                 onFinishCloudGame={finishGameSession}
+                onSoloServerAction={callSoloServer}
                 onSpendLocalCoins={localWallet.spendCoins}
                 onRecordLocalWin={localWallet.recordWin}
                 onRecordLocalLoss={localWallet.recordLoss}

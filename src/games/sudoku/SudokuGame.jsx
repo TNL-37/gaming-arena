@@ -45,9 +45,13 @@ function recordDailyWin(todayKey) {
   return updated;
 }
 
-export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
+export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAction }) {
   const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
-  const [puzzleData, setPuzzleData] = useState(() => generatePuzzle(DIFFICULTIES.EASY));
+  const [puzzleData, setPuzzleData] = useState(() =>
+    onStartSession && onSoloServerAction
+      ? { puzzle: Array.from({ length: 9 }, () => Array(9).fill(0)), solution: null }
+      : generatePuzzle(DIFFICULTIES.EASY)
+  );
   const [board, setBoard] = useState(() => puzzleData.puzzle.map((r) => [...r]));
   const [selected, setSelected] = useState(null);
   const [mistakes, setMistakes] = useState(0);
@@ -58,60 +62,173 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
 
   const hasTicketRef = useRef(false);
   const hasMadeMoveRef = useRef(false);
+  const ticketIdRef = useRef(null);
+  const [wrongCells, setWrongCells] = useState(() => new Set());
+  const startingRef = useRef(false);
+  const didInitRef = useRef(false);
+
+  const ensureServerPuzzle = useCallback(async (targetMode = mode) => {
+    if (hasTicketRef.current) return { ok: true, puzzle: puzzleData.puzzle, ticketId: ticketIdRef.current };
+    if (!onStartSession) return { ok: true, puzzle: puzzleData.puzzle, ticketId: null };
+    if (startingRef.current) return { ok: false };
+    startingRef.current = true;
+    try {
+      const res = await onStartSession(targetMode.toLowerCase(), {
+        dateKey: targetMode === 'DAILY' ? getTodayDateKey() : undefined,
+      });
+      if (!res?.ok) return res;
+      hasTicketRef.current = true;
+      ticketIdRef.current = res.ticketId || null;
+      if (Array.isArray(res.puzzle)) {
+        const serverData = { puzzle: res.puzzle, solution: null };
+        setPuzzleData(serverData);
+        setBoard(res.puzzle.map((row) => [...row]));
+        setWrongCells(new Set());
+        return { ok: true, puzzle: res.puzzle, ticketId: res.ticketId || null };
+      }
+      return { ok: true, puzzle: puzzleData.puzzle, ticketId: res.ticketId || null };
+    } finally {
+      startingRef.current = false;
+    }
+  }, [mode, onStartSession, puzzleData.puzzle]);
+
+  useEffect(() => {
+    if (didInitRef.current || !onStartSession || !onSoloServerAction) return;
+    didInitRef.current = true;
+    ensureServerPuzzle('EASY');
+  }, [onStartSession, onSoloServerAction, ensureServerPuzzle]);
 
   const startNewGame = useCallback(
-    (nextMode = mode) => {
+    async (nextMode = mode) => {
       hasTicketRef.current = false;
       hasMadeMoveRef.current = false;
-
-      const data =
-        nextMode === 'DAILY'
-          ? generateDailyPuzzle(getTodayDateKey())
-          : generatePuzzle(DIFFICULTIES[nextMode]);
+      ticketIdRef.current = null;
+      setWrongCells(new Set());
       setMode(nextMode);
-      setPuzzleData(data);
-      setBoard(data.puzzle.map((r) => [...r]));
       setSelected(null);
       setMistakes(0);
       setHintsLeft(MAX_HINTS);
       setWon(false);
       setLost(false);
+
+      if (onStartSession && onSoloServerAction) {
+        await ensureServerPuzzle(nextMode);
+        return;
+      }
+
+      const data =
+        nextMode === 'DAILY'
+          ? generateDailyPuzzle(getTodayDateKey())
+          : generatePuzzle(DIFFICULTIES[nextMode]);
+      setPuzzleData(data);
+      setBoard(data.puzzle.map((r) => [...r]));
     },
-    [mode]
+    [mode, onStartSession, onSoloServerAction, ensureServerPuzzle]
   );
 
   const placeNumber = useCallback(
-    (num) => {
-      if (!selected || won || lost) return false;
+    async (num) => {
+      if (!selected || won || lost || startingRef.current) return false;
       const [r, c] = selected;
-      if (puzzleData.puzzle[r][c] !== 0) return false;
-      if (board[r][c] === num) return false;
+      let activePuzzle = puzzleData.puzzle;
+      let activeTicketId = ticketIdRef.current;
 
-      if (!hasTicketRef.current) {
-        if (onConsumeTicket && !onConsumeTicket(mode.toLowerCase())) return false;
-        hasTicketRef.current = true;
+      if (!hasTicketRef.current && onStartSession) {
+        const started = await ensureServerPuzzle(mode);
+        if (!started?.ok) return false;
+        activePuzzle = started.puzzle || activePuzzle;
+        activeTicketId = started.ticketId || null;
+        return false;
       }
+
+      if (activePuzzle[r][c] !== 0) return false;
+      if (board[r][c] === num) return false;
       hasMadeMoveRef.current = true;
 
       const next = board.map((row) => [...row]);
       next[r][c] = num;
       setBoard(next);
 
-      if (num !== 0 && num !== puzzleData.solution[r][c]) {
+      const cellKey = `${r}-${c}`;
+      if (num === 0) {
+        setWrongCells((prev) => {
+          if (!prev.has(cellKey)) return prev;
+          const copy = new Set(prev);
+          copy.delete(cellKey);
+          return copy;
+        });
+        return true;
+      }
+
+      if (onSoloServerAction && activeTicketId) {
+        const check = await onSoloServerAction({
+          action: 'sudoku_check',
+          ticketId: activeTicketId,
+          r,
+          c,
+          num,
+        });
+        if (!check?.ok) return false;
+        if (!check.correct) {
+          setWrongCells((prev) => {
+            const copy = new Set(prev);
+            copy.add(cellKey);
+            return copy;
+          });
+          const nextMistakes = Number(check.mistakes) || mistakes + 1;
+          setMistakes(nextMistakes);
+          if (check.lost || nextMistakes >= MAX_MISTAKES) {
+            setLost(true);
+            hasTicketRef.current = false;
+            hasMadeMoveRef.current = false;
+            onMatchEnd?.(false, null, { board: next });
+          }
+          return true;
+        }
+        const nextWrong = new Set(wrongCells);
+        nextWrong.delete(cellKey);
+        setWrongCells(nextWrong);
+        const allFilled = next.every((row, ri) =>
+          row.every((val, ci) => val >= 1 && val <= 9 && !nextWrong.has(`${ri}-${ci}`))
+        );
+        if (allFilled) {
+          setWon(true);
+          hasTicketRef.current = false;
+          hasMadeMoveRef.current = false;
+          if (mode === 'DAILY') {
+            setDailyMeta(recordDailyWin(getTodayDateKey()));
+          }
+          onMatchEnd?.(true, null, { board: next });
+        }
+        return true;
+      }
+
+      if (puzzleData.solution && num !== puzzleData.solution[r][c]) {
+        setWrongCells((prev) => {
+          const copy = new Set(prev);
+          copy.add(cellKey);
+          return copy;
+        });
         const nextMistakes = mistakes + 1;
         setMistakes(nextMistakes);
         if (nextMistakes >= MAX_MISTAKES) {
           setLost(true);
           hasTicketRef.current = false;
           hasMadeMoveRef.current = false;
-          onMatchEnd?.(false);
+          onMatchEnd?.(false, null, { board: next });
         }
         return true;
       }
 
-      const isComplete = next.every((row, ri) =>
-        row.every((val, ci) => val === puzzleData.solution[ri][ci])
-      );
+      setWrongCells((prev) => {
+        if (!prev.has(cellKey)) return prev;
+        const copy = new Set(prev);
+        copy.delete(cellKey);
+        return copy;
+      });
+      const isComplete = puzzleData.solution
+        ? next.every((row, ri) => row.every((val, ci) => val === puzzleData.solution[ri][ci]))
+        : next.every((row) => row.every((val) => val >= 1 && val <= 9));
       if (isComplete) {
         setWon(true);
         hasTicketRef.current = false;
@@ -119,23 +236,35 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
         if (mode === 'DAILY') {
           setDailyMeta(recordDailyWin(getTodayDateKey()));
         }
-        onMatchEnd?.(true);
+        onMatchEnd?.(true, null, { board: next });
       }
       return true;
     },
-    [selected, won, lost, mistakes, puzzleData, board, mode, onConsumeTicket, onMatchEnd]
+    [selected, won, lost, mistakes, puzzleData, board, mode, wrongCells, onStartSession, onSoloServerAction, ensureServerPuzzle, onMatchEnd]
   );
 
-  const handleHint = () => {
-    if (!selected || won || lost || hintsLeft <= 0) return;
+  const handleHint = async () => {
+    if (!selected || won || lost || hintsLeft <= 0 || startingRef.current) return;
     const [r, c] = selected;
-    if (puzzleData.puzzle[r][c] !== 0) return;
-    if (board[r][c] === puzzleData.solution[r][c]) return;
-
-    const placed = placeNumber(puzzleData.solution[r][c]);
-    if (placed) {
-      setHintsLeft((h) => h - 1);
+    if (onSoloServerAction && onStartSession) {
+      const started = await ensureServerPuzzle(mode);
+      if (!started?.ok || !started.ticketId) return;
+      if ((started.puzzle || puzzleData.puzzle)[r][c] !== 0) return;
+      const res = await onSoloServerAction({
+        action: 'sudoku_hint',
+        ticketId: started.ticketId,
+        r,
+        c,
+      });
+      if (!res?.ok || !Number.isInteger(res.value)) return;
+      setHintsLeft(Number.isFinite(res.hintsLeft) ? res.hintsLeft : Math.max(0, hintsLeft - 1));
+      await placeNumber(res.value);
+      return;
     }
+    if (puzzleData.puzzle[r][c] !== 0) return;
+    if (!puzzleData.solution || board[r][c] === puzzleData.solution[r][c]) return;
+    const placed = await placeNumber(puzzleData.solution[r][c]);
+    if (placed) setHintsLeft((h) => h - 1);
   };
 
   useEffect(() => {
@@ -198,7 +327,7 @@ export default function SudokuGame({ onMatchEnd, onConsumeTicket }) {
           row.map((val, c) => {
             const isGiven = puzzleData.puzzle[r][c] !== 0;
             const isSelected = selected && selected[0] === r && selected[1] === c;
-            const isWrong = !isGiven && val !== 0 && val !== puzzleData.solution[r][c];
+            const isWrong = !isGiven && val !== 0 && wrongCells.has(`${r}-${c}`);
             const isHighlighted =
               selected &&
               (selected[0] === r ||

@@ -1,3 +1,4 @@
+import { createSeededRng, encodeDirectionRle } from '../../../supabase/functions/_shared/seededRng.js';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -76,7 +77,7 @@ function formatBestTime(val) {
   return val === null || val === undefined ? '--' : `${String(val).padStart(3, '0')}s`;
 }
 
-export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
+export default function SnakeGame({ onMatchEnd, onStartSession }) {
   const canvasRef = useRef(null);
   const dirRef = useRef({ x: 1, y: 0 });
   const nextDirRef = useRef({ x: 1, y: 0 });
@@ -104,6 +105,9 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
   const isNewBestRef = useRef(false);
   const isNewBestTimeRef = useRef(false);
   const statusRef = useRef(status);
+  const rngRef = useRef(Math.random);
+  const dirLogRef = useRef([]);
+  const startingRef = useRef(false);
 
   const highScore = bestScores[mode] || 0;
   const currentBestTime = bestTimes[mode] ?? null;
@@ -149,26 +153,43 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
     setStatus('READY');
   }, []);
 
+  const beginSeededSnake = useCallback(async (initialCandidate = { x: 1, y: 0 }) => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    try {
+      let rng = Math.random;
+      if (onStartSession) {
+        const res = await onStartSession('default');
+        if (!res?.ok) return;
+        if (res.seed) rng = createSeededRng(res.seed);
+      }
+      rngRef.current = rng;
+      dirLogRef.current = [];
+      dirRef.current = { x: 1, y: 0 };
+      nextDirRef.current = initialCandidate;
+      const fresh = {
+        snake: INITIAL_SNAKE,
+        food: spawnFood(INITIAL_SNAKE, rng),
+        score: 0,
+      };
+      gameRef.current = fresh;
+      secondsRef.current = 0;
+      isNewBestRef.current = false;
+      isNewBestTimeRef.current = false;
+      statusRef.current = 'PLAYING';
+      setGame(fresh);
+      setSeconds(0);
+      setIsNewBest(false);
+      setIsNewBestTime(false);
+      setStatus('PLAYING');
+    } finally {
+      startingRef.current = false;
+    }
+  }, [onStartSession]);
+
   const resetGame = useCallback(() => {
-    if (onConsumeTicket && !onConsumeTicket('default')) return;
-    dirRef.current = { x: 1, y: 0 };
-    nextDirRef.current = { x: 1, y: 0 };
-    const fresh = {
-      snake: INITIAL_SNAKE,
-      food: spawnFood(INITIAL_SNAKE),
-      score: 0,
-    };
-    gameRef.current = fresh;
-    secondsRef.current = 0;
-    isNewBestRef.current = false;
-    isNewBestTimeRef.current = false;
-    statusRef.current = 'PLAYING';
-    setGame(fresh);
-    setSeconds(0);
-    setIsNewBest(false);
-    setIsNewBestTime(false);
-    setStatus('PLAYING');
-  }, [onConsumeTicket]);
+    beginSeededSnake({ x: 1, y: 0 });
+  }, [beginSeededSnake]);
 
   const changeDirection = useCallback(
     (nx, ny) => {
@@ -176,19 +197,12 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       const candidate = { x: nx, y: ny };
       if (isOppositeDirection(dirRef.current, candidate)) return;
       if (statusRef.current === 'READY') {
-        if (onConsumeTicket && !onConsumeTicket('default')) return;
-        secondsRef.current = 0;
-        isNewBestRef.current = false;
-        isNewBestTimeRef.current = false;
-        setSeconds(0);
-        setIsNewBest(false);
-        setIsNewBestTime(false);
-        statusRef.current = 'PLAYING';
-        setStatus('PLAYING');
+        beginSeededSnake(candidate);
+        return;
       }
       nextDirRef.current = candidate;
     },
-    [onConsumeTicket]
+    [beginSeededSnake]
   );
 
   useEffect(() => {
@@ -219,7 +233,9 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
       dirRef.current = dir;
       const curMode = modeRef.current;
 
-      const result = stepSnake(gameRef.current, dir);
+      const dirCh = dir.y < 0 ? 'U' : dir.y > 0 ? 'D' : dir.x < 0 ? 'L' : 'R';
+      dirLogRef.current.push(dirCh);
+      const result = stepSnake(gameRef.current, dir, rngRef.current);
       if (result.ateFood) {
         playSound('capture');
       }
@@ -245,7 +261,7 @@ export default function SnakeGame({ onMatchEnd, onConsumeTicket }) {
           saveBestMap(BEST_TIMES_KEY, nextBestTimes);
         }
         setStatus('OVER');
-        onMatchEnd?.(finalScore >= 100, finalScore);
+        onMatchEnd?.(finalScore >= 100, finalScore, { rle: encodeDirectionRle(dirLogRef.current) });
         return;
       }
       const nextGame = {

@@ -1,3 +1,4 @@
+import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -35,7 +36,7 @@ function loadHighScore() {
   }
 }
 
-export default function Game2048({ onMatchEnd, onConsumeTicket }) {
+export default function Game2048({ onMatchEnd, onStartSession }) {
   const [board, setBoard] = useState(() => initBoard());
   const [score, setScore] = useState(0);
   const [highScore, setHighScore] = useState(() => loadHighScore());
@@ -45,30 +46,52 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
   const swipeOriginRef = useRef(null);
   const swipeConsumedRef = useRef(false);
   const didConsumeInitialRef = useRef(false);
+  const startingRef = useRef(false);
+  const rngRef = useRef(Math.random);
+  const moveLogRef = useRef([]);
 
   // Consume the HomeHub entry ticket on first mount so mid-game RESTART charges properly
+  const beginSeededGame = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    try {
+      moveLogRef.current = [];
+      if (onStartSession) {
+        const res = await onStartSession('default');
+        if (!res?.ok) return;
+        rngRef.current = res.seed ? createSeededRng(res.seed) : Math.random;
+      } else {
+        rngRef.current = Math.random;
+      }
+      setBoard(initBoard(rngRef.current));
+      setScore(0);
+      setStatus('PLAYING');
+      setKeepPlaying(false);
+    } finally {
+      startingRef.current = false;
+    }
+  }, [onStartSession]);
+
   useEffect(() => {
     if (didConsumeInitialRef.current) return;
     didConsumeInitialRef.current = true;
-    onConsumeTicket?.('default');
-  }, [onConsumeTicket]);
+    beginSeededGame();
+  }, [beginSeededGame]);
 
   const resetGame = useCallback(() => {
-    if (onConsumeTicket && !onConsumeTicket('default')) return;
-    setBoard(initBoard());
-    setScore(0);
-    setStatus('PLAYING');
-    setKeepPlaying(false);
-  }, [onConsumeTicket]);
+    beginSeededGame();
+  }, [beginSeededGame]);
 
   const handleMove = useCallback(
     (direction) => {
-      if (status !== 'PLAYING') return;
+      if (status !== 'PLAYING' || startingRef.current) return;
 
       const { board: movedBoard, gained, moved } = moveBoard(board, direction);
       if (!moved) return;
 
-      const withNewTile = addRandomTile(movedBoard);
+      const dirChar = direction === 'left' ? 'L' : direction === 'right' ? 'R' : direction === 'up' ? 'U' : 'D';
+      moveLogRef.current.push(dirChar);
+      const withNewTile = addRandomTile(movedBoard, rngRef.current);
       const nextScore = score + gained;
 
       setBoard(withNewTile);
@@ -85,11 +108,11 @@ export default function Game2048({ onMatchEnd, onConsumeTicket }) {
 
       if (!keepPlaying && has2048(withNewTile)) {
         setStatus('WON');
-        onMatchEnd?.(true, nextScore);
+        onMatchEnd?.(true, nextScore, { moves: moveLogRef.current.join('') });
       } else if (!canMove(withNewTile)) {
         setStatus('OVER');
         if (!keepPlaying) {
-          onMatchEnd?.(false, nextScore);
+          onMatchEnd?.(false, nextScore, { moves: moveLogRef.current.join('') });
         }
       }
     },

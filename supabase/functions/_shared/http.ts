@@ -76,7 +76,17 @@ const KNOWN_ERROR_CODES = new Set([
   'room_full',
   'room_not_found',
   'too_many_open_rooms',
+  'game_over',
+  'guest_not_allowed',
+  'guest_private_only',
+  'invalid_cell',
+  'invalid_game',
+  'invalid_mode',
+  'invalid_replay',
+  'no_hints_left',
+  'too_fast',
   'unauthorized',
+  'unverified_win',
 ]);
 
 export function mapRpcError(

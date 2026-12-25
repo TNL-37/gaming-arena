@@ -30,6 +30,7 @@ export default function GameShell({
   onSyncWallet,
   onStartCloudGame,
   onFinishCloudGame,
+  onSoloServerAction,
   onSpendLocalCoins,
   onRecordLocalWin,
   onRecordLocalLoss,
@@ -93,7 +94,7 @@ export default function GameShell({
   }, [showHelp]);
 
   const handleConsumeTicket = useCallback(
-    (rawMode = 'default') => {
+    (rawMode = 'default', meta = null) => {
       if (lockState !== 'ready') return false;
       const matchMode = String(rawMode || 'default').toLowerCase().trim() || 'default';
 
@@ -111,7 +112,7 @@ export default function GameShell({
         setEntryError('');
         setTicketErrorMsg('');
 
-        const ticketPromise = onStartCloudGame(game.id, matchMode);
+        const ticketPromise = onStartCloudGame(game.id, matchMode, meta);
         pendingTicketRef.current = ticketPromise;
 
         ticketPromise.then((res) => {
@@ -142,8 +143,47 @@ export default function GameShell({
     [lockState, isCloudMode, coins, game.cost, game.id, onStartCloudGame, onSpendLocalCoins]
   );
 
+  const handleStartSession = useCallback(
+    async (rawMode = 'default', meta = null) => {
+      if (lockState !== 'ready') return { ok: false, error: 'locked' };
+      const matchMode = String(rawMode || 'default').toLowerCase().trim() || 'default';
+      if (isCloudMode) {
+        if (coins < game.cost) {
+          const msg = `NEED ${game.cost} COINS TO PLAY \u2014 WAIT FOR REFILL OR GO BACK TO ARENA`;
+          setEntryError(msg);
+          return { ok: false, error: 'insufficient_coins', message: msg };
+        }
+        setEntered(true);
+        hasSettledMatchRef.current = false;
+        setRewardBanner(null);
+        setEntryError('');
+        setTicketErrorMsg('');
+        const ticketPromise = onStartCloudGame(game.id, matchMode, meta);
+        pendingTicketRef.current = ticketPromise;
+        const res = await ticketPromise;
+        if (mountedRef.current && !res.ok) {
+          pendingTicketRef.current = null;
+          setTicketErrorMsg(res.message || 'Could not start match.');
+        }
+        return res;
+      }
+      const ok = onSpendLocalCoins(game.cost);
+      if (!ok) {
+        const msg = `NEED ${game.cost} COINS TO PLAY \u2014 WAIT FOR REFILL OR GO BACK TO ARENA`;
+        setEntryError(msg);
+        return { ok: false, error: 'insufficient_coins', message: msg };
+      }
+      setEntered(true);
+      hasSettledMatchRef.current = false;
+      setRewardBanner(null);
+      setEntryError('');
+      return { ok: true, mode: matchMode };
+    },
+    [lockState, isCloudMode, coins, game.cost, game.id, onStartCloudGame, onSpendLocalCoins]
+  );
+
   const handleMatchEnd = useCallback(
-    async (won, score = null) => {
+    async (won, score = null, replay = null) => {
       if (lockState !== 'ready') return;
       if (hasSettledMatchRef.current) return;
       hasSettledMatchRef.current = true;
@@ -161,7 +201,7 @@ export default function GameShell({
           return;
         }
 
-        const result = await onFinishCloudGame(ticketRes.ticketId, won, score);
+        const result = await onFinishCloudGame(ticketRes.ticketId, won, score, replay);
         if (!mountedRef.current) return;
         if (!result.ok) {
           setEntryError(result.message || 'Could not save match result.');
@@ -235,6 +275,8 @@ export default function GameShell({
   const gameProps = {
     onMatchEnd: handleMatchEnd,
     onConsumeTicket: handleConsumeTicket,
+    onStartSession: handleStartSession,
+    onSoloServerAction,
     entryCost: game.cost,
     canAfford: coins >= game.cost,
     isGuest,

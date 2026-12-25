@@ -67,7 +67,7 @@ jobs:
           deno-version: v2.x
 
       - name: Run Edge Function shared unit tests
-        run: deno test --allow-env supabase/functions/_shared supabase/functions/chat-server
+        run: deno test --allow-env supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server
 
   db-tests:
     runs-on: ubuntu-latest

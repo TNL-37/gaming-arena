@@ -1,4 +1,5 @@
-import { useState, useCallback, useRef } from 'react';
+import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   SUITS,
@@ -80,35 +81,81 @@ const slotResetStyle = {
   display: 'block',
 };
 
-export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
+export default function SolitaireGame({ onMatchEnd, onStartSession }) {
   const [game, setGame] = useState(dealGame);
   const [selected, setSelected] = useState(null);
   const [moves, setMoves] = useState(0);
 
   const hasTicketRef = useRef(false);
   const hasMadeMoveRef = useRef(false);
+  const moveLogRef = useRef([]);
+  const didInitRef = useRef(false);
 
   const won = game.foundations.every((f) => f.length === 13);
 
-  const ensureTicket = useCallback(() => {
-    if (!hasTicketRef.current) {
-      if (onConsumeTicket && !onConsumeTicket('default')) return false;
-      hasTicketRef.current = true;
+  const dealSeededGame = (seed) => {
+    const rng = seed ? createSeededRng(seed) : Math.random;
+    const deck = [];
+    for (const suit of SUITS) {
+      const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+      for (let i = 0; i < ranks.length; i++) {
+        deck.push({
+          id: `${ranks[i]}${suit.symbol}`,
+          suit: suit.symbol,
+          color: suit.color,
+          rank: i + 1,
+          label: ranks[i],
+          faceUp: false,
+        });
+      }
     }
-    hasMadeMoveRef.current = true;
-    return true;
-  }, [onConsumeTicket]);
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    const tableau = Array.from({ length: 7 }, () => []);
+    let idx = 0;
+    for (let col = 0; col < 7; col++) {
+      for (let row = 0; row <= col; row++) {
+        tableau[col].push({ ...deck[idx++], faceUp: row === col });
+      }
+    }
+    return {
+      stock: deck.slice(idx).map((c) => ({ ...c, faceUp: false })),
+      waste: [],
+      foundations: [[], [], [], []],
+      tableau,
+    };
+  };
 
-  const resetGame = useCallback(() => {
-    if (won || hasMadeMoveRef.current) {
-      if (onConsumeTicket && !onConsumeTicket('default')) return;
+  const resetGame = useCallback(async () => {
+    moveLogRef.current = [];
+    let seed = null;
+    if (onStartSession) {
+      const res = await onStartSession('default');
+      if (!res?.ok) return;
+      seed = res.seed || null;
       hasTicketRef.current = true;
     }
     hasMadeMoveRef.current = false;
-    setGame(dealGame());
+    setGame(seed ? dealSeededGame(seed) : dealGame());
     setSelected(null);
     setMoves(0);
-  }, [won, onConsumeTicket]);
+  }, [onStartSession]);
+
+  useEffect(() => {
+    if (didInitRef.current || !onStartSession) return;
+    didInitRef.current = true;
+    resetGame();
+  }, [onStartSession, resetGame]);
+
+  const ensureTicket = useCallback(() => {
+    if (!hasTicketRef.current && onStartSession) {
+      return false;
+    }
+    hasMadeMoveRef.current = true;
+    return true;
+  }, [onStartSession]);
 
   const drawFromStock = () => {
     if (game.stock.length === 0 && game.waste.length === 0) return;
@@ -125,6 +172,7 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
       const drawn = { ...nextStock.pop(), faceUp: true };
       return { ...prev, stock: nextStock, waste: [...prev.waste, drawn] };
     });
+    moveLogRef.current.push(['d']);
     setMoves((m) => m + 1);
   };
 
@@ -153,12 +201,13 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
 
     setGame(updated);
     setSelected(null);
+    moveLogRef.current.push(selected.source === 'waste' ? ['wf', fIdx] : ['tf', selected.col, selected.index, fIdx]);
     setMoves((m) => m + 1);
 
     if (nextFoundations.every((f) => f.length === 13)) {
       hasTicketRef.current = false;
       hasMadeMoveRef.current = false;
-      onMatchEnd?.(true);
+      onMatchEnd?.(true, null, { moves: moveLogRef.current });
     }
   };
 
@@ -177,6 +226,7 @@ export default function SolitaireGame({ onMatchEnd, onConsumeTicket }) {
       i === targetCol ? [...col, ...cards] : col
     );
 
+    moveLogRef.current.push(selected.source === 'waste' ? ['wt', targetCol] : ['tt', selected.col, selected.index, targetCol]);
     setGame({ ...next, tableau: nextTableau });
     setSelected(null);
     setMoves((m) => m + 1);

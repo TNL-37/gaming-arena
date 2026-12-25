@@ -19,6 +19,8 @@ function mapSessionError(code, fallback) {
   if (code === 'profile_not_found') return 'Player profile not found. Please pick a username.';
   if (code === 'guest_not_allowed') return 'This feature requires a Google account.';
   if (code === 'guest_private_only') return 'Guests can only play in private online rooms.';
+  if (code === 'unverified_win' || code === 'invalid_replay') return 'Match result could not be verified by the server.';
+  if (code === 'no_hints_left') return 'No hints remaining for this puzzle.';
   return fallback;
 }
 
@@ -423,55 +425,92 @@ export function useAuth() {
     [userId, isGuest, profileKey, applyServerSnapshot, syncCloudWallet]
   );
 
+  const callSoloServer = useCallback(async (payload) => {
+    if (!supabase || !userId) {
+      return { ok: false, error: 'not_authenticated', message: 'Please sign in first.' };
+    }
+    try {
+      const { data, error } = await supabase.functions.invoke('solo-server', {
+        body: payload,
+      });
+      if (data && typeof data === 'object') return data;
+      if (error) {
+        if (error.context && typeof error.context.json === 'function') {
+          try {
+            const parsed = await error.context.json();
+            if (parsed && typeof parsed === 'object') return parsed;
+          } catch {
+            // Fall through to generic network error
+          }
+        }
+        return {
+          ok: false,
+          error: 'network_error',
+          message: 'Could not reach game server. Check your connection and try again.',
+        };
+      }
+      return { ok: false, error: 'network_error', message: 'Empty server response.' };
+    } catch {
+      return {
+        ok: false,
+        error: 'network_error',
+        message: 'Could not reach game server. Check your connection and try again.',
+      };
+    }
+  }, [userId]);
+
   const startGameSession = useCallback(
-    async (gameId, mode = 'default') => {
+    async (gameId, mode = 'default', meta = null) => {
       if (!supabase || !userId) {
         return { ok: false, error: 'not_authenticated', message: 'Please sign in first.' };
       }
       const safeMode = String(mode || 'default').toLowerCase().trim() || 'default';
-      try {
-        const { data, error } = await supabase.rpc('start_game_session', {
-          p_game_id: gameId,
-          p_mode: safeMode,
-        });
-        if (error || !data) {
-          return {
-            ok: false,
-            error: 'network_error',
-            message: 'Could not start match. Check your connection and try again.',
-          };
-        }
-        applyServerSnapshot(data);
-        if (!data.ok) {
-          if (data.error === 'account_banned') {
-            syncCloudWallet();
-          }
-          return {
-            ok: false,
-            error: data.error,
-            message: mapSessionError(data.error, 'Could not start match.'),
-          };
-        }
-        return {
-          ok: true,
-          ticketId: data.ticket_id,
-          mode: data.mode || safeMode,
-          entryCost: data.entry_cost,
-          coins: data.coins,
-        };
-      } catch {
+      const data = await callSoloServer({
+        action: 'start',
+        gameId,
+        mode: safeMode,
+        ...(meta && typeof meta === 'object' ? { meta } : {}),
+      });
+      if (!data || data.error === 'network_error') {
         return {
           ok: false,
           error: 'network_error',
-          message: 'Could not start match. Check your connection and try again.',
+          message: data?.message || 'Could not start match. Check your connection and try again.',
         };
       }
+      applyServerSnapshot(data);
+      if (!data.ok) {
+        if (data.error === 'account_banned') {
+          syncCloudWallet();
+        }
+        return {
+          ok: false,
+          error: data.error,
+          message: mapSessionError(data.error, 'Could not start match.'),
+        };
+      }
+      return {
+        ok: true,
+        ticketId: data.ticket_id,
+        mode: data.mode || safeMode,
+        entryCost: data.entry_cost,
+        coins: data.coins,
+        is_guest: data.is_guest,
+        seed: data.seed ?? null,
+        safeR: data.safeR,
+        safeC: data.safeC,
+        puzzle: data.puzzle ?? null,
+        dateKey: data.dateKey ?? null,
+        maxHints: data.maxHints,
+        maxMistakes: data.maxMistakes,
+        playerColor: data.playerColor ?? null,
+      };
     },
-    [userId, applyServerSnapshot, syncCloudWallet]
+    [userId, callSoloServer, applyServerSnapshot, syncCloudWallet]
   );
 
   const finishGameSession = useCallback(
-    async (ticketId, won, score = null) => {
+    async (ticketId, won, score = null, replay = null) => {
       if (!supabase || !userId || !ticketId) {
         return {
           ok: false,
@@ -484,62 +523,57 @@ export function useAuth() {
           ? Math.max(0, Math.floor(score))
           : null;
 
-      try {
-        const { data, error } = await supabase.rpc('finish_game_session', {
-          p_ticket_id: ticketId,
-          p_won: Boolean(won),
-          p_score: safeScore,
-        });
-        if (error || !data) {
-          return {
-            ok: false,
-            error: 'network_error',
-            message: 'Could not save match result. Check your connection.',
-          };
-        }
-        if (data.ok) {
-          applyServerSnapshot(data);
-          const rawDelta = Number(data.trophy_delta);
-          const rawTotal = Number(data.total_game_trophies);
-          return {
-            ok: true,
-            mode: data.mode || 'default',
-            payout: Number(data.payout) || 0,
-            multiplier: Number(data.multiplier) || 0,
-            trophies: Number(data.trophies) || 0,
-            trophy_delta:
-              data.trophy_delta !== undefined &&
-              data.trophy_delta !== null &&
-              Number.isFinite(rawDelta)
-                ? rawDelta
-                : undefined,
-            total_game_trophies:
-              data.total_game_trophies !== undefined &&
-              data.total_game_trophies !== null &&
-              Number.isFinite(rawTotal)
-                ? rawTotal
-                : undefined,
-            streak: Number(data.streak) || 0,
-            coins: Number(data.coins) || 0,
-          };
-        }
-        if (data.error === 'account_banned') {
-          syncCloudWallet();
-        }
-        return {
-          ok: false,
-          error: data.error,
-          message: mapSessionError(data.error, 'Could not save match result.'),
-        };
-      } catch {
+      const data = await callSoloServer({
+        action: 'finish',
+        ticketId,
+        won: Boolean(won),
+        score: safeScore,
+        ...(replay && typeof replay === 'object' ? { replay } : {}),
+      });
+      if (!data || data.error === 'network_error') {
         return {
           ok: false,
           error: 'network_error',
           message: 'Could not save match result. Check your connection.',
         };
       }
+      if (data.ok) {
+        applyServerSnapshot(data);
+        const rawDelta = Number(data.trophy_delta);
+        const rawTotal = Number(data.total_game_trophies);
+        return {
+          ok: true,
+          mode: data.mode || 'default',
+          is_guest: data.is_guest,
+          payout: Number(data.payout) || 0,
+          multiplier: Number(data.multiplier) || 0,
+          trophies: Number(data.trophies) || 0,
+          trophy_delta:
+            data.trophy_delta !== undefined &&
+            data.trophy_delta !== null &&
+            Number.isFinite(rawDelta)
+              ? rawDelta
+              : undefined,
+          total_game_trophies:
+            data.total_game_trophies !== undefined &&
+            data.total_game_trophies !== null &&
+            Number.isFinite(rawTotal)
+              ? rawTotal
+              : undefined,
+          streak: Number(data.streak) || 0,
+          coins: Number(data.coins) || 0,
+        };
+      }
+      if (data.error === 'account_banned') {
+        syncCloudWallet();
+      }
+      return {
+        ok: false,
+        error: data.error,
+        message: mapSessionError(data.error, 'Could not save match result.'),
+      };
     },
-    [userId, applyServerSnapshot, syncCloudWallet]
+    [userId, callSoloServer, applyServerSnapshot, syncCloudWallet]
   );
 
   const retryProfileLoad = useCallback(() => {
@@ -578,6 +612,7 @@ export function useAuth() {
     syncCloudWallet,
     startGameSession,
     finishGameSession,
+    callSoloServer,
     needsUsername: Boolean(user && !isGuest && !profileLoading && !profile && !profileLoadError && !bannedInfo),
   };
 }

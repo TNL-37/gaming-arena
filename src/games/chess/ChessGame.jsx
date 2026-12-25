@@ -66,7 +66,7 @@ function playMoveCueFromSan(san) {
 
 export default function ChessGame({
   onMatchEnd,
-  onConsumeTicket,
+  onStartSession,
   entryCost = 200,
   currentUserId: propUserId = null,
   initialRoom = null,
@@ -378,17 +378,23 @@ export default function ChessGame({
     return chess.moves({ square: selectedSq, verbose: true }).map((m) => m.to);
   }, [chess, selectedSq, phase, mode, isBotTurn, isOnline, isMyOnlineTurn, onlineBusy]);
 
-  const startGame = () => {
+  const startGame = async () => {
     if (mode === 'online') {
       setOnlineError('');
       setPhase('ONLINE_LOBBY');
       return;
     }
     const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
-    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
+    let serverColor = null;
+    if (onStartSession) {
+      const res = await onStartSession(matchMode, { colorChoice });
+      if (!res?.ok) return;
+      if (res.playerColor === 'w' || res.playerColor === 'b') serverColor = res.playerColor;
+    }
     if (mode === 'bot') {
-      const resolvedColor =
-        colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
+      const resolvedColor = serverColor
+        ? serverColor
+        : colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
       setPlayerColor(resolvedColor);
     }
     const fresh = new Chess();
@@ -401,19 +407,19 @@ export default function ChessGame({
   };
 
   const finishIfOver = useCallback(
-    (nextChess) => {
+    (nextChess, fullHistory = history) => {
       const status = getChessStatus(nextChess);
       if (!status.isOver) return false;
       setResult(status);
       setPhase('OVER');
       if (mode === 'bot' && status.winner !== 'draw') {
-        onMatchEnd?.(status.winner === playerColor);
+        onMatchEnd?.(status.winner === playerColor, null, { history: fullHistory });
       } else if (mode === 'pvp' && status.winner !== 'draw') {
-        onMatchEnd?.(true);
+        onMatchEnd?.(true, null, { history: fullHistory });
       }
       return true;
     },
-    [mode, playerColor, onMatchEnd]
+    [mode, playerColor, history, onMatchEnd]
   );
 
   const executeMove = useCallback(
@@ -450,13 +456,14 @@ export default function ChessGame({
 
       setFen(next.fen());
       setLastMove({ from: move.from, to: move.to });
-      setHistory((prev) => [...prev, move.san]);
+      const nextHist = [...history, move.san];
+      setHistory(nextHist);
       setSelectedSq(null);
-      const over = finishIfOver(next);
+      const over = finishIfOver(next, nextHist);
       if (!over) playMoveCueFromSan(move.san);
       return true;
     },
-    [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, fen, finishIfOver]
+    [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, fen, history, finishIfOver]
   );
 
   useEffect(() => {

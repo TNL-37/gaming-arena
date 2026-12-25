@@ -1,3 +1,4 @@
+import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
@@ -17,7 +18,7 @@ import {
 
 export default function DotsAndBoxesGame({
   onMatchEnd,
-  onConsumeTicket,
+  onStartSession,
   entryCost = 150,
   currentUserId: propUserId = null,
   initialRoom = null,
@@ -91,6 +92,8 @@ export default function DotsAndBoxesGame({
   const prevScoreTotalRef = useRef(hasInitialOnline && Array.isArray(initialRoom?.players) ? initialRoom.players.reduce((s, p) => s + (Number(p.score) || 0), 0) : 0);
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
+  const botRngRef = useRef(Math.random);
+  const localMoveLogRef = useRef([]);
 
   useEffect(() => {
     prevStatusRef.current = onlineRoom?.status ?? null;
@@ -327,7 +330,7 @@ export default function DotsAndBoxesGame({
     } else setOnlineError('Opponent is still connected.');
   };
 
-  const startGame = () => {
+  const startGame = async () => {
     if (mode === 'online') {
       setOnlineError('');
       setPhase('ONLINE_LOBBY');
@@ -342,7 +345,18 @@ export default function DotsAndBoxesGame({
     const botCount = active.filter((p) => p.isBot).length;
     const matchMode =
       humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
-    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
+    let rng = Math.random;
+    if (onStartSession) {
+      const res = await onStartSession(matchMode, {
+        gridSize,
+        playerCount,
+        botMask: active.map((p) => Boolean(p.isBot)),
+      });
+      if (!res?.ok) return;
+      if (res.seed) rng = createSeededRng(res.seed);
+    }
+    botRngRef.current = rng;
+    localMoveLogRef.current = [];
     setPlayers(active);
     setBoard(createBoardState(gridSize));
     setTurnIdx(0);
@@ -386,6 +400,7 @@ export default function DotsAndBoxesGame({
       const prevScoreTotal = players.reduce((sum, p) => sum + (Number(p.score) || 0), 0);
       const nextScoreTotal = result.players.reduce((sum, p) => sum + (Number(p.score) || 0), 0);
 
+      localMoveLogRef.current.push([type, r, c]);
       setBoard(result.board);
       setPlayers(result.players);
 
@@ -394,7 +409,7 @@ export default function DotsAndBoxesGame({
         const maxScore = Math.max(...result.players.map((p) => p.score));
         const winners = result.players.filter((p) => p.score === maxScore);
         if (winners.length === 1) {
-          onMatchEnd?.(!winners[0].isBot);
+          onMatchEnd?.(!winners[0].isBot, null, { moves: localMoveLogRef.current });
         }
       } else {
         playSound(nextScoreTotal > prevScoreTotal ? 'capture' : 'move');
@@ -422,7 +437,7 @@ export default function DotsAndBoxesGame({
     if (!players[turnIdx].isBot) return;
 
     const timer = setTimeout(() => {
-      const pick = chooseDotsBotMove(board, gridSize);
+      const pick = chooseDotsBotMove(board, gridSize, botRngRef.current);
       if (pick) applyMove(pick.type, pick.r, pick.c);
     }, 350);
 

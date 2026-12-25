@@ -1,3 +1,4 @@
+import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
@@ -365,7 +366,7 @@ function DiceFace({ value, rolling, color, onClick, disabled, animKey }) {
 
 export default function LudoGame({
   onMatchEnd,
-  onConsumeTicket,
+  onStartSession,
   entryCost = 200,
   currentUserId: propUserId = null,
   isGuest = false,
@@ -460,6 +461,8 @@ export default function LudoGame({
   const diceCycleTimerRef = useRef(null);
   const diceDoneTimerRef = useRef(null);
   const localConsecutiveSixesRef = useRef(0);
+  const diceRngRef = useRef(Math.random);
+  const humanChoicesRef = useRef([]);
   const autoMoveFiredKeyRef = useRef(null);
   const [homeBurst, setHomeBurst] = useState(null);
   const homeBurstTimerRef = useRef(null);
@@ -964,7 +967,7 @@ export default function LudoGame({
     applyOnlineRoom,
   ]);
 
-  const startGame = () => {
+  const startGame = async () => {
     if (mode === 'online') {
       setOnlineError('');
       setPhase('ONLINE_LOBBY');
@@ -982,7 +985,17 @@ export default function LudoGame({
     const botCount = initialized.filter((p) => p.isBot).length;
     const matchMode =
       humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
-    if (onConsumeTicket && !onConsumeTicket(matchMode)) return;
+    let rng = Math.random;
+    if (onStartSession) {
+      const res = await onStartSession(matchMode, {
+        playerCount,
+        botMask: initialized.map((p) => Boolean(p.isBot)),
+      });
+      if (!res?.ok) return;
+      if (res.seed) rng = createSeededRng(res.seed);
+    }
+    diceRngRef.current = rng;
+    humanChoicesRef.current = [];
     clearTimers();
     localConsecutiveSixesRef.current = 0;
     autoMoveFiredKeyRef.current = null;
@@ -1063,7 +1076,7 @@ export default function LudoGame({
           if (reachedHome) playSound('capture');
           localConsecutiveSixesRef.current = 0;
           setPhase('OVER');
-          onMatchEnd?.(!actor.isBot);
+          onMatchEnd?.(!actor.isBot, null, { humanChoices: humanChoicesRef.current });
         } else {
           playSound(captured || reachedHome ? 'capture' : 'move');
           if (!extraTurn) {
@@ -1104,7 +1117,7 @@ export default function LudoGame({
     const localCurrent = players[turnIdx];
     if (!localCurrent || rolling || animating || diceAnimating || dice !== null) return;
     setRolling(true);
-    const rolled = Math.floor(Math.random() * 6) + 1;
+    const rolled = Math.floor(diceRngRef.current() * 6) + 1;
 
     startDiceAnimation(rolled, () => {
       setRolling(false);
@@ -1614,7 +1627,7 @@ export default function LudoGame({
                         if (isOnline) {
                           handleOnlineTokenClick(tok.tIdx);
                         } else {
-                          commitTokenMove(players, turnIdx, tok.tIdx, dice);
+                          humanChoicesRef.current.push(tok.tIdx); commitTokenMove(players, turnIdx, tok.tIdx, dice);
                         }
                       }}
                       title={`${tok.name} pawn ${tok.tIdx + 1}`}
