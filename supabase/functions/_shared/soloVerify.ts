@@ -1,6 +1,29 @@
 import { Chess } from 'npm:chess.js@1.4.0';
 import { createSeededRng, decodeDirectionRle } from './seededRng.js';
 import { getMovableTokens, shouldAutoSelectToken, applyTokenMove, chooseBestBotToken } from './ludoRules.js';
+import {
+  WORDLE_LENGTH,
+  WORDLE_MAX_ATTEMPTS,
+  normalizeWordleGuess,
+  isValidWordleGuess,
+  pickWordleTarget,
+  evaluateWordleGuess,
+} from './wordleRules.js';
+import {
+  normalizeLadderWord,
+  pickPathToDoomPuzzle,
+  validateLadderStep,
+} from './pathToDoomRules.js';
+
+export {
+  WORDLE_LENGTH,
+  WORDLE_MAX_ATTEMPTS,
+  normalizeWordleGuess,
+  isValidWordleGuess,
+  pickWordleTarget,
+  evaluateWordleGuess,
+  pickPathToDoomPuzzle,
+};
 
 export interface VerifyResult {
   verified: boolean;
@@ -15,6 +38,8 @@ const VALID_MODES: Record<string, Set<string>> = {
   solitaire: new Set(['default']),
   minesweeper: new Set(['default', 'easy', 'medium', 'hard']),
   sudoku: new Set(['default', 'easy', 'medium', 'hard', 'daily']),
+  wordle: new Set(['default', 'simple', 'daily']),
+  'path-to-doom': new Set(['default', 'simple', 'daily']),
   'dots-and-boxes': new Set(['default', 'bot_2p', 'bot_3p', 'bot_4p', 'local_pvp']),
   chess: new Set(['default', 'bot_easy', 'bot_medium', 'bot_hard', 'local_pvp']),
   ludo: new Set(['default', 'bot_2p', 'bot_3p', 'bot_4p', 'local_pvp']),
@@ -960,6 +985,76 @@ export function verifyChessReplay(
 }
 
 // ============================================================================
+// Wordle server-state verifier (target never leaves server)
+// ============================================================================
+export function verifyWordleState(
+  vData: { target?: unknown; guesses?: unknown; maxAttempts?: unknown }
+): VerifyResult {
+  const target = normalizeWordleGuess(vData?.target ?? '');
+  if (target.length !== WORDLE_LENGTH) {
+    return { verified: false, won: false, score: null, error: 'invalid_replay' };
+  }
+  const maxAttempts = Number(vData?.maxAttempts) || WORDLE_MAX_ATTEMPTS;
+  const guesses = Array.isArray(vData?.guesses) ? vData.guesses : [];
+  if (guesses.length === 0 || guesses.length > maxAttempts) {
+    return { verified: false, won: false, score: null, error: 'invalid_replay' };
+  }
+  for (let i = 0; i < guesses.length; i++) {
+    const entry = guesses[i] as Record<string, unknown> | string;
+    const word = normalizeWordleGuess(typeof entry === 'string' ? entry : entry?.guess);
+    if (!isValidWordleGuess(word)) {
+      return { verified: false, won: false, score: null, error: 'invalid_replay' };
+    }
+    if (word === target) {
+      return { verified: true, won: true, score: i + 1 };
+    }
+  }
+  if (guesses.length >= maxAttempts) {
+    return { verified: true, won: false, score: guesses.length };
+  }
+  return { verified: false, won: false, score: null, error: 'invalid_replay' };
+}
+
+// ============================================================================
+// Path to Doom replay verifier
+// ============================================================================
+export function verifyPathToDoomReplay(
+  vData: { startWord?: unknown; goalWord?: unknown; maxAttempts?: unknown },
+  replay: Record<string, unknown>
+): VerifyResult {
+  const startWord = normalizeLadderWord(vData?.startWord ?? '');
+  const goalWord = normalizeLadderWord(vData?.goalWord ?? 'doom');
+  const maxAttempts = Number(vData?.maxAttempts) || 10;
+  const rawSteps = Array.isArray(replay?.steps) ? replay.steps : null;
+  if (!startWord || !rawSteps || rawSteps.length < 2 || rawSteps.length > maxAttempts + 1) {
+    return { verified: false, won: false, score: null, error: 'invalid_replay' };
+  }
+  const first = normalizeLadderWord(rawSteps[0]);
+  if (first !== startWord) {
+    return { verified: false, won: false, score: null, error: 'invalid_replay' };
+  }
+  const seen: string[] = [first];
+  for (let i = 1; i < rawSteps.length; i++) {
+    const step = validateLadderStep(seen[i - 1], rawSteps[i], seen);
+    if (!step.ok) {
+      return { verified: false, won: false, score: null, error: 'invalid_replay' };
+    }
+    const word = String(step.word);
+    seen.push(word);
+    if (word === goalWord) {
+      if (i !== rawSteps.length - 1) {
+        return { verified: false, won: false, score: null, error: 'invalid_replay' };
+      }
+      return { verified: true, won: true, score: i };
+    }
+  }
+  if (seen.length - 1 >= maxAttempts) {
+    return { verified: true, won: false, score: seen.length - 1 };
+  }
+  return { verified: false, won: false, score: null, error: 'invalid_replay' };
+}
+
+// ============================================================================
 // Unified dispatch
 // ============================================================================
 export function verifySoloGameReplay(
@@ -1021,6 +1116,23 @@ export function verifySoloGameReplay(
         playerCount: Number(verificationData.playerCount),
         botMask: Array.isArray(verificationData.botMask) ? verificationData.botMask as boolean[] : [],
         mode,
+      },
+      rep
+    );
+  }
+  if (gameId === 'wordle') {
+    return verifyWordleState({
+      target: verificationData.target,
+      guesses: verificationData.guesses,
+      maxAttempts: verificationData.maxAttempts,
+    });
+  }
+  if (gameId === 'path-to-doom') {
+    return verifyPathToDoomReplay(
+      {
+        startWord: verificationData.startWord,
+        goalWord: verificationData.goalWord,
+        maxAttempts: verificationData.maxAttempts,
       },
       rep
     );

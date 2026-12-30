@@ -504,6 +504,11 @@ export function useAuth() {
         maxHints: data.maxHints,
         maxMistakes: data.maxMistakes,
         playerColor: data.playerColor ?? null,
+        wordLength: data.wordLength,
+        maxAttempts: data.maxAttempts,
+        startWord: data.startWord ?? null,
+        goalWord: data.goalWord ?? null,
+        minSteps: data.minSteps,
       };
     },
     [userId, callSoloServer, applyServerSnapshot, syncCloudWallet]

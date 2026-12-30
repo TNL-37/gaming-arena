@@ -14,7 +14,7 @@ export default defineConfig({
         name: 'Gaming Arena',
         short_name: 'Gaming Arena',
         description:
-          '8 classic retro arcade games with coins, streaks, trophies, and online multiplayer.',
+          '10 classic retro arcade games with coins, streaks, trophies, and online multiplayer.',
         theme_color: '#0b1021',
         id: '/',
         background_color: '#0b1021',

@@ -10,6 +10,8 @@ const GAME_LABELS = {
   minesweeper: 'Minesweeper',
   sudoku: 'Sudoku',
   solitaire: 'Solitaire',
+  wordle: 'Wordle',
+  'path-to-doom': 'Path to Doom',
   ludo: 'Ludo',
   'dots-and-boxes': 'Dots & Boxes',
   chess: 'Chess',

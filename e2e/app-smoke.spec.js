@@ -6,6 +6,8 @@ const GAME_ROUTES = [
   { path: '/minesweeper', heading: 'MINESWEEPER' },
   { path: '/sudoku', heading: 'SUDOKU' },
   { path: '/solitaire', heading: 'SOLITAIRE' },
+  { path: '/wordle', heading: 'WORDLE' },
+  { path: '/path-to-doom', heading: 'PATH TO DOOM' },
   { path: '/ludo', heading: 'LUDO' },
   { path: '/dots-and-boxes', heading: 'DOTS & BOXES' },
   { path: '/chess', heading: 'CHESS' },
@@ -25,7 +27,7 @@ test('topbar audio settings dialog opens and closes cleanly', async ({ page }) =
   expect(errors).toEqual([]);
 });
 
-test('all 8 game routes render without uncaught page errors', async ({ page }) => {
+test('all 10 game routes render without uncaught page errors', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 

@@ -27,7 +27,7 @@ export async function shareGamingArena() {
   const shareUrl = window.location.origin;
   const shareData = {
     title: 'Gaming Arena',
-    text: 'Play 8 classic arcade games (Ludo, Chess, Snake, 2048, Minesweeper, Sudoku, Solitaire & Dots and Boxes)!',
+    text: 'Play 10 classic arcade games (Ludo, Chess, Snake, 2048, Minesweeper, Sudoku, Solitaire, Wordle, Path to Doom & Dots and Boxes)!',
     url: shareUrl,
   };
 

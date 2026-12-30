@@ -8,6 +8,8 @@ const Game2048 = lazy(() => import('../games/game2048/Game2048'));
 const MinesweeperGame = lazy(() => import('../games/minesweeper/MinesweeperGame'));
 const SudokuGame = lazy(() => import('../games/sudoku/SudokuGame'));
 const SolitaireGame = lazy(() => import('../games/solitaire/SolitaireGame'));
+const WordleGame = lazy(() => import('../games/wordle/WordleGame'));
+const PathToDoomGame = lazy(() => import('../games/path-to-doom/PathToDoomGame'));
 const LudoGame = lazy(() => import('../games/ludo/LudoGame'));
 const DotsAndBoxesGame = lazy(() => import('../games/dots-and-boxes/DotsAndBoxesGame'));
 const ChessGame = lazy(() => import('../games/chess/ChessGame'));
@@ -377,6 +379,8 @@ export default function GameShell({
     if (game.id === 'minesweeper') return <MinesweeperGame key={gameKey} {...gameProps} />;
     if (game.id === 'sudoku') return <SudokuGame key={gameKey} {...gameProps} />;
     if (game.id === 'solitaire') return <SolitaireGame key={gameKey} {...gameProps} />;
+    if (game.id === 'wordle') return <WordleGame key={gameKey} {...gameProps} />;
+    if (game.id === 'path-to-doom') return <PathToDoomGame key={gameKey} {...gameProps} />;
     if (game.id === 'ludo') return <LudoGame key={gameKey} {...onlineProps} />;
     if (game.id === 'dots-and-boxes') return <DotsAndBoxesGame key={gameKey} {...onlineProps} />;
     if (game.id === 'chess') return <ChessGame key={gameKey} {...onlineProps} />;

@@ -170,7 +170,7 @@ export default function HomeHub({
         <div className="hero-kicker">{'\u2605'} ARCADE {'\u2605'}</div>
         <h1 className="hero-title">GAMING ARENA</h1>
         <div className="hero-subtitle">
-          8 CLASSIC GAMES {'\u2022'} WIN REFUNDS, STREAKS &amp; TROPHIES
+          {GAMES.length} CLASSIC GAMES {'\u2022'} WIN REFUNDS, STREAKS &amp; TROPHIES
         </div>
         {lockState === 'signed_out' && (
           <div style={{ marginTop: '16px' }}>
@@ -294,21 +294,21 @@ export default function HomeHub({
           className={`pixel-tab ${filter === 'all' ? 'active' : ''}`}
           onClick={() => setFilter('all')}
         >
-          ALL GAMES (8)
+          ALL GAMES ({GAMES.length})
         </button>
         <button
           type="button"
           className={`pixel-tab ${filter === 'single' ? 'active' : ''}`}
           onClick={() => setFilter('single')}
         >
-          SINGLE PLAYER (5)
+          SINGLE PLAYER ({GAMES.filter((g) => g.mode === 'single').length})
         </button>
         <button
           type="button"
           className={`pixel-tab ${filter === 'multi' ? 'active' : ''}`}
           onClick={() => setFilter('multi')}
         >
-          MULTIPLAYER (3)
+          MULTIPLAYER ({GAMES.filter((g) => g.mode === 'multi').length})
         </button>
         <button
           type="button"

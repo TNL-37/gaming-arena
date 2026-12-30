@@ -1,9 +1,16 @@
 import { handleOptions, jsonResponse, mapRpcError } from '../_shared/http.ts';
 import {
   MINE_DIFFS,
+  WORDLE_LENGTH,
+  WORDLE_MAX_ATTEMPTS,
+  evaluateWordleGuess,
   generateSudokuState,
   isValidDailyDateKey,
   isValidSoloGameMode,
+  isValidWordleGuess,
+  normalizeWordleGuess,
+  pickPathToDoomPuzzle,
+  pickWordleTarget,
   validateBotMask,
   verifySoloGameReplay,
 } from '../_shared/soloVerify.ts';
@@ -157,6 +164,50 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           }
           verificationData = { seed, playerCount, botMask: mask };
           clientPayload.seed = seed;
+        } else if (gameId === 'wordle') {
+          let dateKey: string | undefined;
+          if (mode === 'daily') {
+            const rawDate = typeof meta.dateKey === 'string' ? meta.dateKey.trim() : '';
+            const utcToday = getNow().toISOString().slice(0, 10);
+            dateKey = rawDate && isValidDailyDateKey(rawDate, getNow()) ? rawDate : utcToday;
+          }
+          const target = pickWordleTarget(mode, seed, dateKey);
+          verificationData = {
+            seed,
+            mode,
+            dateKey: dateKey || null,
+            target,
+            guesses: [],
+            maxAttempts: WORDLE_MAX_ATTEMPTS,
+            won: false,
+            finished: false,
+          };
+          // NEVER return target to the client
+          clientPayload.wordLength = WORDLE_LENGTH;
+          clientPayload.maxAttempts = WORDLE_MAX_ATTEMPTS;
+          clientPayload.dateKey = dateKey || null;
+        } else if (gameId === 'path-to-doom') {
+          let dateKey: string | undefined;
+          if (mode === 'daily') {
+            const rawDate = typeof meta.dateKey === 'string' ? meta.dateKey.trim() : '';
+            const utcToday = getNow().toISOString().slice(0, 10);
+            dateKey = rawDate && isValidDailyDateKey(rawDate, getNow()) ? rawDate : utcToday;
+          }
+          const puzzle = pickPathToDoomPuzzle(mode, seed, dateKey);
+          verificationData = {
+            seed,
+            mode,
+            dateKey: dateKey || null,
+            startWord: puzzle.startWord,
+            goalWord: puzzle.goalWord,
+            minSteps: puzzle.minSteps,
+            maxAttempts: puzzle.maxAttempts,
+          };
+          clientPayload.startWord = puzzle.startWord;
+          clientPayload.goalWord = puzzle.goalWord;
+          clientPayload.minSteps = puzzle.minSteps;
+          clientPayload.maxAttempts = puzzle.maxAttempts;
+          clientPayload.dateKey = dateKey || null;
         } else if (gameId === 'chess') {
           const rawColor = String(meta.colorChoice || 'w').toLowerCase();
           const playerColor = rawColor === 'b'
@@ -262,6 +313,72 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
         });
       }
 
+      if (action === 'wordle_guess') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        const guess = normalizeWordleGuess(body?.guess);
+        if (!ticketId) {
+          return jsonResponse(req, { ok: false, error: 'invalid_ticket' }, 400);
+        }
+        if (!isValidWordleGuess(guess)) {
+          return jsonResponse(req, { ok: false, error: 'invalid_word' }, 400);
+        }
+
+        const { data: ticket, error: tErr } = await admin
+          .from('game_tickets')
+          .select('id, game_id, status, verification_data')
+          .eq('id', ticketId)
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        if (tErr || !ticket || ticket.status !== 'active' || ticket.game_id !== 'wordle') {
+          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
+        }
+
+        const vData = (ticket.verification_data || {}) as Record<string, unknown>;
+        const target = normalizeWordleGuess(vData.target);
+        const maxAttempts = Number(vData.maxAttempts) || WORDLE_MAX_ATTEMPTS;
+        const guesses = Array.isArray(vData.guesses) ? [...vData.guesses] : [];
+
+        if (target.length !== WORDLE_LENGTH) {
+          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
+        }
+        if (Boolean(vData.finished) || guesses.length >= maxAttempts) {
+          return jsonResponse(req, { ok: false, error: 'game_over', lost: !vData.won }, 400);
+        }
+
+        const states = evaluateWordleGuess(guess, target);
+        const nextGuesses = [...guesses, { guess, states }];
+        const won = states.every((st) => st === 'correct');
+        const lost = !won && nextGuesses.length >= maxAttempts;
+        const finished = won || lost;
+
+        const { error: uErr } = await admin
+          .from('game_tickets')
+          .update({
+            verification_data: {
+              ...vData,
+              guesses: nextGuesses,
+              won,
+              finished,
+            },
+          })
+          .eq('id', ticketId)
+          .eq('user_id', user.id)
+          .eq('status', 'active');
+
+        if (uErr) return jsonResponse(req, { ok: false, error: 'request_failed' }, 500);
+
+        return jsonResponse(req, {
+          ok: true,
+          guess,
+          states,
+          guessesCount: nextGuesses.length,
+          won,
+          lost,
+          ...(lost ? { answer: target } : {}),
+        });
+      }
+
       if (action === 'finish') {
         const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
         const claimedWon = Boolean(body?.won);
@@ -318,6 +435,9 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
             { ok: false, error: mapRpcError('solo-server', action, error) },
             400
           );
+        }
+        if (data.ok && gameId === 'wordle' && !finalWon && typeof vData?.target === 'string') {
+          return jsonResponse(req, { ...data, answer: vData.target });
         }
         return jsonResponse(req, data);
       }

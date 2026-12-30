@@ -196,7 +196,7 @@ export default function HowCoinsModal({
           </li>
           <li>
             <strong>Solo &amp; Bot Limits:</strong> Ranked wins require minimum
-            match durations (15s Snake/2048, 25s Minesweeper/Solitaire, 35s Dots
+            match durations (15s Snake/2048/Wordle/Path to Doom, 25s Minesweeper/Solitaire, 35s Dots
             &amp; Boxes, 45s Sudoku/Chess/Ludo) and are capped at{' '}
             <strong>6 wins/min</strong> and <strong>30 wins/24 hours</strong>{' '}
             (local Pass &amp; Play excluded).

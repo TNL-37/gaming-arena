@@ -994,3 +994,392 @@ html.game-fullscreen-active .game-stage {
     --game-board-size-stacked: min(calc(100vw - 20px), max(240px, calc(100dvh - 230px)));
   }
 }
+
+/* ============================================================================
+   Wordle & Path to Doom Responsive & Fullscreen Layouts
+   ============================================================================ */
+:root {
+  --wordle-board-w: min(86vw, 336px, max(205px, calc((100dvh - 380px) * 5 / 6)));
+  --doom-ladder-max-h: max(150px, calc(100dvh - 460px));
+}
+
+.word-game-layout {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "controls"
+    "board";
+  justify-items: center;
+  align-items: start;
+  gap: clamp(10px, 2vw, 18px);
+}
+
+.word-game-board-col {
+  grid-area: board;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  order: 0;
+}
+
+.word-game-controls-col {
+  grid-area: controls;
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(6px, 1.5vw, 10px);
+}
+
+/* Portrait default: mode/status -> board -> keyboard visually via flex-free order? Keep board above keyboard on portrait */
+@media (orientation: portrait), (max-width: 859px) {
+  .word-game-layout {
+    grid-template-areas:
+      "board"
+      "controls";
+  }
+}
+
+.wordle-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(0, 1fr));
+  gap: clamp(4px, 1.2vw, 8px);
+  width: var(--wordle-board-w);
+  max-width: 100%;
+  aspect-ratio: 5 / 6;
+  padding: clamp(6px, 1.5vw, 10px);
+  background: #0b1021;
+  border: 4px solid #22c55e;
+}
+
+.wordle-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  border: 3px solid #263566;
+  font-family: var(--font-pixel);
+  font-size: clamp(14px, 5vw, 24px);
+  font-size: clamp(13px, 10cqw, 34px);
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.doom-board-card {
+  width: min(92vw, 390px);
+  max-width: 100%;
+  background: #0b1021;
+  border: 4px solid #f97316;
+  padding: clamp(8px, 2vw, 14px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.6vw, 12px);
+}
+
+.doom-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.doom-word-badge {
+  font-family: var(--font-pixel);
+  font-size: clamp(10px, 2.8vw, 13px);
+  border: 2px solid;
+  padding: 6px 10px;
+  letter-spacing: 2px;
+  background: #131b36;
+}
+
+.doom-arrow {
+  font-family: var(--font-pixel);
+  font-size: clamp(12px, 3vw, 16px);
+  color: #facc15;
+}
+
+.doom-ladder-list {
+  width: 100%;
+  max-height: var(--doom-ladder-max-h);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.doom-empty-hint {
+  font-size: clamp(16px, 3.4vw, 19px);
+  line-height: 1.35;
+  color: #94a3b8;
+  text-align: center;
+  padding: 16px 6px;
+}
+
+.doom-rung-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.doom-rung-num {
+  width: 18px;
+  flex-shrink: 0;
+  text-align: right;
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  color: #64748b;
+}
+
+.doom-rung-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  width: min(100%, 220px);
+}
+
+.doom-tile {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #334a8a;
+  font-family: var(--font-pixel);
+  font-size: clamp(12px, 4vw, 18px);
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.doom-draft-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 2px dashed #263566;
+}
+
+.doom-draft-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.doom-draft-tile {
+  padding: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.doom-solution-box {
+  width: 100%;
+  background: #131b36;
+  border: 2px solid #f43f5e;
+  padding: 8px 10px;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.word-mode-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+}
+
+.word-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  width: 100%;
+  max-width: 420px;
+  font-family: var(--font-pixel);
+  font-size: clamp(8px, 2vw, 9px);
+}
+
+.word-confirm-strip {
+  width: 100%;
+  background: #451a03;
+  border: 2px solid #facc15;
+  color: #fef08a;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.word-status-line {
+  min-height: 22px;
+  font-family: var(--font-pixel);
+  font-size: clamp(8px, 2vw, 9px);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.word-keyboard {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(3px, 1vw, 6px);
+  margin-top: 2px;
+}
+
+.word-kb-row {
+  display: flex;
+  width: 100%;
+  gap: clamp(2px, 0.9vw, 6px);
+  justify-content: center;
+}
+
+.word-kb-key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: clamp(36px, 5.8dvh, 48px);
+  padding: 0 2px;
+  background: #1a274f;
+  color: #f8fafc;
+  border: 2px solid #3b5296;
+  font-family: var(--font-pixel);
+  font-size: clamp(8px, 2.3vw, 11px);
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.word-kb-key.wide {
+  flex: 1.55 1 0;
+  font-size: clamp(7px, 1.9vw, 9px);
+}
+
+.word-kb-key:hover:not(:disabled) {
+  border-color: #22d3ee;
+}
+
+.word-kb-key:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes wordShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.word-shake {
+  animation: wordShake 0.34s ease-in-out;
+}
+
+/* Fullscreen portrait */
+html.game-fullscreen-active {
+  --wordle-board-w: min(88vw, 390px, max(210px, calc((100dvh - 295px) * 5 / 6)));
+  --doom-ladder-max-h: max(160px, calc(100dvh - 380px));
+}
+
+/* Wide desktop & landscape side-by-side */
+@media (orientation: landscape) and (min-width: 860px) {
+  :root {
+    --wordle-board-w: min(40vw, 430px, max(240px, calc((100dvh - 210px) * 5 / 6)));
+    --doom-ladder-max-h: max(210px, calc(100dvh - 340px));
+  }
+
+  .word-game-layout {
+    grid-template-columns: minmax(240px, auto) minmax(300px, 470px);
+    grid-template-areas: "board controls";
+    justify-content: center;
+    align-items: center;
+    gap: 16px 28px;
+  }
+
+  .word-game-board-col {
+    width: auto;
+  }
+
+  .doom-board-card {
+    width: min(42vw, 410px);
+  }
+}
+
+/* Short landscape phones */
+@media (orientation: landscape) and (max-height: 600px) {
+  :root {
+    --wordle-board-w: min(38vw, max(145px, calc((100dvh - 150px) * 5 / 6)));
+    --doom-ladder-max-h: max(88px, calc(100dvh - 245px));
+  }
+
+  .word-game-layout {
+    grid-template-columns: minmax(150px, auto) minmax(240px, 430px);
+    grid-template-areas: "board controls";
+    justify-content: center;
+    align-items: center;
+    gap: 8px 16px;
+  }
+
+  .word-game-board-col {
+    width: auto;
+  }
+
+  .doom-board-card {
+    width: min(42vw, 320px);
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .doom-rung-tiles {
+    width: min(100%, 172px);
+  }
+
+  .doom-tile {
+    font-size: clamp(10px, 3vh, 14px);
+    border-width: 2px;
+  }
+
+  .word-kb-key {
+    height: clamp(28px, 9.5dvh, 38px);
+    font-size: clamp(7px, 1.8vw, 10px);
+  }
+
+  html.game-fullscreen-active {
+    --wordle-board-w: min(42vw, max(165px, calc((100dvh - 82px) * 5 / 6)));
+    --doom-ladder-max-h: max(105px, calc(100dvh - 190px));
+  }
+}
+
+/* Fullscreen landscape on taller screens */
+@media (orientation: landscape) and (min-height: 601px) {
+  html.game-fullscreen-active {
+    --wordle-board-w: min(42vw, 480px, calc((100dvh - 125px) * 5 / 6));
+    --doom-ladder-max-h: max(260px, calc(100dvh - 260px));
+  }
+}
