@@ -43,7 +43,7 @@ function getStorageKey(supabaseUrl) {
   return `sb-${ref}-auth-token`;
 }
 
-test('home hub renders all 8 game cards', async ({ page }) => {
+test('home hub renders all 10 game cards', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'GAMING ARENA' })).toBeVisible();
   for (const title of GAME_TITLES) {

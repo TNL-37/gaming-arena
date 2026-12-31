@@ -49,7 +49,7 @@ A full-stack retro arcade web app featuring **10 classic games** (7 single-playe
   - `dots-server` & `ludo-server` — room lifecycle (`create`, `join`, `start`, `leave`, `cancel`, `check_expiry`), server-validated moves, timeouts/disconnect claims
   - `chat-server` — quick-chat/text validation, profanity 3-strike enforcement, and ban recovery appeal email delivery
   - `feedback-server` — player feedback report submission and optional email notification
-- **Database Migrations:** 26 files (`20260101000001` through `20260101000027`; `006` is skipped)
+- **Database Migrations:** 27 files (`20260101000001` through `20260101000028`; `006` is skipped)
 
 ## Setup
 
@@ -64,7 +64,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=<YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY>
 Without these variables configured, the app falls back to local/offline mode for single-player and local games.
 
 ### 2. Apply Database Migrations
-Apply the 26 migration files in order (`20260101000001` through `20260101000027`; there is no `006` file):
+Apply the 27 migration files in order (`20260101000001` through `20260101000028`; there is no `006` file):
 - **CLI (fresh or linked project):** `npx supabase db push --remote --yes` (after `npx supabase link --project-ref <PROJECT_REF>`)
 - **Manual:** Paste and run each SQL file sequentially in **Supabase -> SQL Editor**. Ensure `pg_cron`, Realtime, and Anonymous Sign-Ins (for Guest Mode) are enabled on the project.
 
@@ -110,9 +110,9 @@ npm run build
 
 ## Testing & CI
 GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
-- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 94 files), Vitest with v8 coverage (**81 tests across 12 files — 97.94% statements / 91.62% branches / 98.79% functions / 99.53% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
-- **`deno-tests` (Deno v2.x):** `deno test --allow-env --node-modules-dir=none supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server` (**46 tests** across `http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `chat-server/handler_test.ts`, `solo-server/solo_test.ts`, `solo-server/solo_verify_win_test.ts`, and `solo-server/word_games_test.ts`).
-- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 16 pgTAP suites (**328 assertions**, `01_schema_rls_test.sql` through `16_wordle_and_path_to_doom_test.sql`).
+- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 100 files), Vitest with v8 coverage (**86 tests across 14 files — 97.51% statements / 91.32% branches / 98.79% functions / 99.08% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
+- **`deno-tests` (Deno v2.x):** `deno test --allow-env --node-modules-dir=none supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server supabase/functions/chess-server` (**56 tests** across `http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `chat-server/handler_test.ts`, `chess-server/threefold_test.ts`, `solo-server/phase1_fairness_test.ts`, `solo-server/phase2_security_test.ts`, `solo-server/solo_test.ts`, `solo-server/solo_verify_win_test.ts`, and `solo-server/word_games_test.ts`).
+- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 17 pgTAP suites (**351 assertions**, `01_schema_rls_test.sql` through `17_phase1_daily_and_atomicity_test.sql`).
 
 ## Known Limits & Test Backlog
 - **Skipped migration number:** `20260101000006` is skipped; existing timestamps should be left as-is to stay aligned with Supabase's migration history.
