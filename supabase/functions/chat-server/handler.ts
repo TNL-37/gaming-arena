@@ -93,7 +93,7 @@ async function sendAppealEmail({
       <p><strong>Player Message:</strong></p>
       <p style="white-space:pre-wrap;background:#f3f4f6;padding:12px;border-radius:6px">${escapeHtml(message)}</p>
       <hr />
-      <p>To approve, open <strong>/admin</strong> on Gaming Arena and unban <strong>@${escapeHtml(username)}</strong> (unbanning resets chat warnings to 0).</p>
+      <p>To approve, open <strong>/admin</strong> on Gaming Arena and unban <strong>@${escapeHtml(username)}</strong> (unbanning resets chat warnings and any active mute to 0).</p>
     </div>
   `;
 
@@ -206,6 +206,31 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           return jsonResponse(req, { ok: false, error: 'account_banned' });
         }
 
+        const { data: warnRow } = await admin
+          .from('chat_warnings')
+          .select('strike_count, muted_until')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (
+          warnRow &&
+          typeof warnRow.muted_until === 'string' &&
+          Date.parse(warnRow.muted_until) > Date.now()
+        ) {
+          const { data: admData } = await admin
+            .from('admin_users')
+            .select('user_id')
+            .eq('user_id', user.id)
+            .maybeSingle();
+          if (!admData) {
+            return jsonResponse(req, {
+              ok: false,
+              error: 'chat_muted',
+              muted: true,
+              mutedUntil: warnRow.muted_until,
+            });
+          }
+        }
+
         if (containsProfanity(text)) {
           const { data: strikeData, error: strikeErr } = await admin.rpc(
             'online_record_chat_strike',
@@ -224,12 +249,26 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           if (strikeData?.error === 'account_banned') {
             return jsonResponse(req, { ok: false, error: 'account_banned' });
           }
+          if (strikeData?.error === 'chat_muted') {
+            return jsonResponse(req, {
+              ok: false,
+              error: 'chat_muted',
+              strikes: Number(strikeData?.strikes) || 3,
+              maxStrikes: Number(strikeData?.max_strikes) || 5,
+              muted: true,
+              mutedUntil: typeof strikeData?.muted_until === 'string' ? strikeData.muted_until : null,
+              banned: false,
+              adminExempt: false,
+            });
+          }
           const isBannedNow = Boolean(strikeData?.banned);
           return jsonResponse(req, {
             ok: false,
             error: isBannedNow ? 'profanity_banned' : 'profanity_warning',
             strikes: Number(strikeData?.strikes) || 1,
-            maxStrikes: Number(strikeData?.max_strikes) || 3,
+            maxStrikes: Number(strikeData?.max_strikes) || 5,
+            muted: Boolean(strikeData?.muted),
+            mutedUntil: typeof strikeData?.muted_until === 'string' ? strikeData.muted_until : null,
             banned: isBannedNow,
             adminExempt: Boolean(strikeData?.admin_exempt),
           });

@@ -40,10 +40,10 @@ insert into public.admin_users (user_id) values
   ('00000000-0000-0000-0000-00000000e099')
 on conflict do nothing;
 
--- Pre-stage e002 at 2 chat strikes so the next strike triggers auto-ban
-insert into public.chat_warnings (user_id, strike_count, last_violation_at, last_reason, updated_at) values
-  ('00000000-0000-0000-0000-00000000e002', 2, now(), 'profanity_chat (EVW234)', now())
-on conflict (user_id) do update set strike_count = 2;
+-- Pre-stage e002 at 4 chat strikes so the next strike (strike 5) triggers auto-ban
+insert into public.chat_warnings (user_id, strike_count, strike_timestamps, muted_until, last_violation_at, last_reason, updated_at) values
+  ('00000000-0000-0000-0000-00000000e002', 4, array[now(), now(), now(), now()], null, now(), 'profanity_chat (EVW234)', now())
+on conflict (user_id) do update set strike_count = 4, strike_timestamps = array[now(), now(), now(), now()], muted_until = null;
 
 -- Seed rooms (each host has at most 1 waiting room)
 insert into public.game_rooms (code, game_id, host_id, entry_cost, is_public, status, players, state, updated_at)
@@ -132,7 +132,7 @@ insert into public.room_presence (room_code, user_id, last_seen_at)
 values
   ('EVLU3P', '00000000-0000-0000-0000-00000000e005', now());
 
--- Scenario 1: Strike 3 on waiting-room guest evicts guest, keeps room open & timer intact, expires to_user_id invite
+-- Scenario 1: Strike 5 on waiting-room guest evicts guest, keeps room open & timer intact, expires to_user_id invite
 select set_config(
   'pgtap.res',
   public.online_record_chat_strike('00000000-0000-0000-0000-00000000e002', 'EVW234', 'profanity_chat')::text,
@@ -146,7 +146,7 @@ select ok(
   and (select players->0->>'id' from public.game_rooms where code = 'EVW234') = '00000000-0000-0000-0000-00000000e001'
   and (select updated_at < now() - interval '1 minute' from public.game_rooms where code = 'EVW234')
   and (select status from public.room_invites where room_code = 'EVW234' and to_user_id = '00000000-0000-0000-0000-00000000e002') = 'expired',
-  'strike 3 on guest evicts guest from waiting room, preserves AFK timer, and expires pending to_user_id invite'
+  'strike 5 on guest evicts guest from waiting room, preserves AFK timer, and expires pending to_user_id invite'
 );
 
 -- Authenticate as admin e099 for admin_set_ban tests

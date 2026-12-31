@@ -11,6 +11,13 @@ const BLOCKED_SAMPLES: Array<[string, string]> = [
   ['underscore separated', 'f_u_c_k'],
   ['hyphen separated', 'f-u-c-k'],
   ['asterisk separated', 'f*u*c*k'],
+  ['spaced asterisk separated', 'f * u * c * k'],
+  ['dot separated bitch', 'b.i.t.c.h'],
+  ['spaced asshole', 'a s s h o l e'],
+  ['spaced slur nigger', 'n i g g e r'],
+  ['leetspeak slur n1gger', 'n1gger'],
+  ['leetspeak slur n1gga', 'n1gga'],
+  ['slur faggot', 'f@gg0t'],
   ['masked f*ck', 'f*ck'],
   ['masked f@ck', 'f@ck'],
   ['double-asterisk mask f**k', 'f**k'],
@@ -23,6 +30,7 @@ const BLOCKED_SAMPLES: Array<[string, string]> = [
   ['leetspeak a$$', 'a$$'],
   ['repeated letters fuuuuuuck', 'fuuuuuuck'],
   ['repeated letters biiiitch', 'biiiitch'],
+  ['repeated letters asshooole', 'assssshooole'],
   ['zero-width joiners', 'f\u200Bu\u200Bck'],
   ['accented NFKD bypass', 'f\u00FCck'],
   ['substring root motherfucker', 'you are a motherfucker'],
@@ -32,8 +40,6 @@ const BLOCKED_SAMPLES: Array<[string, string]> = [
   ['exact Hindi abbreviation', 'bsdk'],
   ['asterisk-split Hindi abbreviation', 'b*s*d*k'],
   ['Hindi term chod', 'chod'],
-  ['Hindi abbreviation bc', 'bc'],
-  ['Hindi abbreviation mc', 'mc'],
   ['Hindi term chut', 'chut'],
   ['Hindi abbreviation tmkc', 'tmkc'],
   ['spaced Hindi abbreviation tmkc', 't m k c'],
@@ -44,6 +50,14 @@ const ALLOWED_SAMPLES: Array<[string, string]> = [
   ['empty string', ''],
   ['whitespace only', '   '],
   ['standard greeting', 'GLHF! Good game.'],
+  ['cross-word false positive: nice minigame', 'nice minigame'],
+  ['country false positive: Nigeria', 'I am from Nigeria'],
+  ['country false positive: Niger', 'I live in Niger'],
+  ['cross-word false positive: has holes', 'this board has holes'],
+  ['innocent bc usage', 'I lost bc of lag'],
+  ['standalone bc removed', 'bc'],
+  ['innocent mc usage', 'mc server later?'],
+  ['standalone mc removed', 'mc'],
   ['Scunthorpe false positive: class/passed', 'Nice move! That class tactic passed.'],
   ['Scunthorpe false positive: scunthorpe', 'Scunthorpe defense'],
   ['Scunthorpe false positive: assassin', 'Check that assassin line'],
@@ -66,7 +80,7 @@ Deno.test('containsProfanity blocks direct, spaced, masked, leetspeak, unicode, 
   }
 });
 
-Deno.test('containsProfanity allows clean chat and avoids common Scunthorpe false positives', () => {
+Deno.test('containsProfanity allows clean chat and avoids cross-word, country, and short-term false positives', () => {
   for (const [label, sample] of ALLOWED_SAMPLES) {
     assertEquals(containsProfanity(sample), false, `${label}: ${JSON.stringify(sample)}`);
   }

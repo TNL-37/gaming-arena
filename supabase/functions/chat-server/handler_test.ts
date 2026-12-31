@@ -26,6 +26,8 @@ interface MockSetup {
   user?: ChatUser | null;
   authError?: { code?: string; message?: string } | null;
   bannedRow?: Record<string, unknown> | null;
+  chatWarningRow?: Record<string, unknown> | null;
+  adminRow?: Record<string, unknown> | null;
   rpcHandler?: (
     fn: string,
     args: Record<string, unknown>
@@ -73,7 +75,7 @@ function makeHarness(setup: MockSetup = {}) {
           select: () => ({
             eq: () => ({
               maybeSingle: async () => ({
-                data: table === 'banned_users' ? (setup.bannedRow ?? null) : null,
+                data: table === 'banned_users' ? (setup.bannedRow ?? null) : table === 'chat_warnings' ? (setup.chatWarningRow ?? null) : table === 'admin_users' ? (setup.adminRow ?? null) : null,
                 error: null,
               }),
             }),
@@ -224,10 +226,10 @@ Deno.test('text send enforces length, ban status, clean sends, and RPC error map
   assertEquals((await rateRes.json()).error, 'rate_limited');
 });
 
-Deno.test('profanity triggers strike warnings (1/3), auto-ban (3/3), and admin exemption', async () => {
+Deno.test('profanity triggers warn (1/5), 24h mute (3/5), blocks muted sends, bans (5/5), and exempts admin', async () => {
   const warn1 = makeHarness({
     rpcHandler: () => ({
-      data: { ok: true, strikes: 1, max_strikes: 3, banned: false, admin_exempt: false },
+      data: { ok: true, strikes: 1, max_strikes: 5, muted: false, muted_until: null, banned: false, admin_exempt: false },
       error: null,
     }),
   });
@@ -238,15 +240,18 @@ Deno.test('profanity triggers strike warnings (1/3), auto-ban (3/3), and admin e
     ok: false,
     error: 'profanity_warning',
     strikes: 1,
-    maxStrikes: 3,
+    maxStrikes: 5,
+    muted: false,
+    mutedUntil: null,
     banned: false,
     adminExempt: false,
   });
   assertEquals(warn1.rpcCalls[0].fn, 'online_record_chat_strike');
 
+  const futureMute = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
   const strike3 = makeHarness({
     rpcHandler: () => ({
-      data: { ok: true, strikes: 3, max_strikes: 3, banned: true, admin_exempt: false },
+      data: { ok: true, strikes: 3, max_strikes: 5, muted: true, muted_until: futureMute, banned: false, admin_exempt: false },
       error: null,
     }),
   });
@@ -255,16 +260,49 @@ Deno.test('profanity triggers strike warnings (1/3), auto-ban (3/3), and admin e
   ).json();
   assertEquals(strike3Body, {
     ok: false,
-    error: 'profanity_banned',
+    error: 'profanity_warning',
     strikes: 3,
-    maxStrikes: 3,
+    maxStrikes: 5,
+    muted: true,
+    mutedUntil: futureMute,
+    banned: false,
+    adminExempt: false,
+  });
+
+  const mutedUser = makeHarness({
+    chatWarningRow: { strike_count: 3, muted_until: futureMute },
+  });
+  const mutedRes = await (
+    await mutedUser.handler(makeReq({ action: 'send', code: 'room99', text: 'f u c k' }))
+  ).json();
+  assertEquals(mutedRes.error, 'chat_muted');
+  assertEquals(mutedRes.mutedUntil, futureMute);
+  assertEquals(mutedUser.rpcCalls.length, 0);
+
+  const strike5 = makeHarness({
+    rpcHandler: () => ({
+      data: { ok: true, strikes: 5, max_strikes: 5, muted: false, muted_until: null, banned: true, admin_exempt: false },
+      error: null,
+    }),
+  });
+  const strike5Body = await (
+    await strike5.handler(makeReq({ action: 'send', code: 'room99', text: 'b1tch' }))
+  ).json();
+  assertEquals(strike5Body, {
+    ok: false,
+    error: 'profanity_banned',
+    strikes: 5,
+    maxStrikes: 5,
+    muted: false,
+    mutedUntil: null,
     banned: true,
     adminExempt: false,
   });
 
   const adminExempt = makeHarness({
+    adminRow: { user_id: '11111111-1111-1111-1111-111111111111' },
     rpcHandler: () => ({
-      data: { ok: true, strikes: 3, max_strikes: 3, banned: false, admin_exempt: true },
+      data: { ok: true, strikes: 5, max_strikes: 5, muted: false, muted_until: null, banned: false, admin_exempt: true },
       error: null,
     }),
   });
@@ -273,6 +311,7 @@ Deno.test('profanity triggers strike warnings (1/3), auto-ban (3/3), and admin e
   ).json();
   assertEquals(adminBody.error, 'profanity_warning');
   assertEquals(adminBody.banned, false);
+  assertEquals(adminBody.muted, false);
   assertEquals(adminBody.adminExempt, true);
 });
 

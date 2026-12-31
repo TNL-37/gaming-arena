@@ -27,6 +27,7 @@ export default function RoomChat({
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState('');
   const [strikes, setStrikes] = useState(0);
+  const [mutedUntil, setMutedUntil] = useState(null);
   const [warningModal, setWarningModal] = useState(null);
   const listEndRef = useRef(null);
   const openRef = useRef(false);
@@ -42,6 +43,16 @@ export default function RoomChat({
       listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [messages, open]);
+
+  useEffect(() => {
+    if (!mutedUntil) return undefined;
+    const remaining = Date.parse(mutedUntil) - Date.now();
+    const delay = Number.isFinite(remaining) && remaining > 0
+      ? Math.min(remaining, 2147483647)
+      : 0;
+    const id = setTimeout(() => setMutedUntil(null), delay);
+    return () => clearTimeout(id);
+  }, [mutedUntil]);
 
   // Initial message fetch + current strike count + Realtime inserts
   useEffect(() => {
@@ -62,12 +73,21 @@ export default function RoomChat({
 
     supabase
       .from('chat_warnings')
-      .select('strike_count')
+      .select('strike_count, strike_timestamps, muted_until')
       .eq('user_id', currentUserId)
       .maybeSingle()
       .then(({ data, error }) => {
         if (!cancelled && !error && data) {
-          setStrikes(Number(data.strike_count) || 0);
+          const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+          const activeCount = Array.isArray(data.strike_timestamps)
+            ? data.strike_timestamps.filter((ts) => Date.parse(ts) >= cutoffMs).length
+            : Number(data.strike_count) || 0;
+          setStrikes(Math.min(5, activeCount));
+          if (data.muted_until && Date.parse(data.muted_until) > Date.now()) {
+            setMutedUntil(data.muted_until);
+          } else {
+            setMutedUntil(null);
+          }
         }
       });
 
@@ -116,22 +136,40 @@ export default function RoomChat({
         if (!data?.ok) {
           if (data?.error === 'profanity_warning') {
             const count = Number(data.strikes) || 1;
-            const maxS = Number(data.maxStrikes) || 3;
+            const maxS = Number(data.maxStrikes) || 5;
+            const nextMutedUntil =
+              data.muted && typeof data.mutedUntil === 'string' && Date.parse(data.mutedUntil) > Date.now()
+                ? data.mutedUntil
+                : null;
             setStrikes(count);
+            if (nextMutedUntil) setMutedUntil(nextMutedUntil);
             setDraft('');
             setWarningModal({
               banned: false,
+              muted: Boolean(nextMutedUntil),
+              mutedUntil: nextMutedUntil,
               strikes: count,
               maxStrikes: maxS,
               adminExempt: Boolean(data.adminExempt),
             });
+          } else if (data?.error === 'chat_muted') {
+            const nextMutedUntil = data.mutedUntil || data.muted_until || null;
+            if (nextMutedUntil) setMutedUntil(nextMutedUntil);
+            setNotice(
+              nextMutedUntil
+                ? `Chat muted until ${new Date(nextMutedUntil).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST.`
+                : 'Your chat is temporarily muted for 24 hours.'
+            );
           } else if (data?.error === 'profanity_banned') {
-            setStrikes(3);
+            setStrikes(5);
+            setMutedUntil(null);
             setDraft('');
             setWarningModal({
               banned: true,
-              strikes: 3,
-              maxStrikes: 3,
+              muted: false,
+              mutedUntil: null,
+              strikes: 5,
+              maxStrikes: 5,
               adminExempt: false,
             });
             onSyncWallet?.();
@@ -164,6 +202,10 @@ export default function RoomChat({
   );
 
   if (!supabase || !roomCode || !currentUserId) return null;
+  const isChatMuted = Boolean(mutedUntil);
+  const muteUntilLabel = isChatMuted
+    ? `${new Date(mutedUntil).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`
+    : '';
 
   return (
     <>
@@ -234,7 +276,7 @@ export default function RoomChat({
                     padding: '1px 4px',
                   }}
                 >
-                  {'\u26A0'} {strikes}/3
+                  {'\u26A0'} {strikes}/5
                 </span>
               )}
             </div>
@@ -317,7 +359,7 @@ export default function RoomChat({
               <button
                 key={q.key}
                 type="button"
-                disabled={sending}
+                disabled={sending || isChatMuted}
                 className="pixel-tab pixel-tab-sm"
                 style={{
                   fontSize: '7px',
@@ -350,7 +392,8 @@ export default function RoomChat({
               type="text"
               value={draft}
               maxLength={160}
-              placeholder="Message (keep it clean)"
+              disabled={isChatMuted}
+              placeholder={isChatMuted ? 'Muted (24h)' : 'Message (keep it clean)'}
               onKeyDown={(e) => e.stopPropagation()}
               onChange={(e) => setDraft(e.target.value)}
               style={{
@@ -365,7 +408,7 @@ export default function RoomChat({
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || isChatMuted || !draft.trim()}
               className="pixel-tab pixel-tab-sm"
               style={{ borderColor: accentColor, color: accentColor }}
             >
@@ -373,9 +416,9 @@ export default function RoomChat({
             </button>
           </form>
 
-          {notice && (
+          {(notice || isChatMuted) && (
             <div style={{ padding: '4px 8px', background: '#450a0a', color: '#fecdd3', fontSize: '12px', textAlign: 'center' }}>
-              {notice}
+              {notice || `Chat muted until ${muteUntilLabel}.`}
             </div>
           )}
         </div>
@@ -420,14 +463,18 @@ export default function RoomChat({
             >
               {warningModal.banned
                 ? '\u{1F6AB} ACCOUNT SUSPENDED'
-                : `\u26A0\uFE0F WARNING ${warningModal.strikes}/${warningModal.maxStrikes}`}
+                : warningModal.muted
+                  ? `\u{1F507} CHAT MUTED (24H) \u2022 ${warningModal.strikes}/${warningModal.maxStrikes}`
+                  : `\u26A0\uFE0F WARNING ${warningModal.strikes}/${warningModal.maxStrikes}`}
             </div>
             <p style={{ color: '#e2e8f0', fontSize: '16px', lineHeight: 1.45 }}>
               {warningModal.banned
-                ? 'Your message was blocked. Reaching 3 profanity warnings automatically suspended your account. You can submit an account recovery appeal below.'
+                ? 'Your message was blocked. Reaching 5 profanity warnings within 30 days automatically suspended your account. You can submit an account recovery appeal below.'
                 : warningModal.adminExempt
-                  ? 'Your message was blocked for profanity. (Admin accounts are exempt from automatic bans, but regular accounts are suspended at 3 warnings.)'
-                  : `Your message was blocked for profanity. Warning ${warningModal.strikes} of ${warningModal.maxStrikes}. Reaching ${warningModal.maxStrikes} warnings automatically bans your account.`}
+                  ? 'Your message was blocked for profanity. (Admin accounts are exempt from automatic mutes and bans; regular accounts are muted for 24h at warning 3 and suspended at warning 5.)'
+                  : warningModal.muted
+                    ? `Your message was blocked for profanity. Warning ${warningModal.strikes} of ${warningModal.maxStrikes}: your chat is muted for 24 hours${warningModal.mutedUntil ? ` (until ${new Date(warningModal.mutedUntil).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST)` : ''}. Reaching ${warningModal.maxStrikes} warnings within 30 days bans your account.`
+                    : `Your message was blocked for profanity. Warning ${warningModal.strikes} of ${warningModal.maxStrikes} (strikes expire after 30 days). Warning 3 mutes chat for 24 hours; warning ${warningModal.maxStrikes} bans your account.`}
             </p>
             <button
               type="button"

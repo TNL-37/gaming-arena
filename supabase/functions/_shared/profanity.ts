@@ -57,8 +57,7 @@ const EXACT_BLOCKED_TERMS = new Set([
   'twat',
   'wanker',
   'whore',
-  // Common Roman-script Hindi abusive terms
-  'bc',
+  // Common Roman-script Hindi abusive terms (short ambiguous 'bc' and 'mc' removed)
   'behenchod',
   'bhenchod',
   'bhosdi',
@@ -76,25 +75,20 @@ const EXACT_BLOCKED_TERMS = new Set([
   'loda',
   'lodu',
   'madarchod',
-  'mc',
   'randi',
   'tbkc',
   'tmkc',
 ]);
 
-// High-signal unambiguous roots only (avoids Scunthorpe false positives like "scunthorpe", "class", "pass")
-const SUBSTRING_BLOCKED_ROOTS = [
+// Unambiguous roots safe after collapsing repeated letters down to 1 (per token / spaced sequence only)
+const SINGLE_COLLAPSE_ROOTS = [
   'fuck',
   'fvck',
   'motherf',
   'bullshit',
-  'asshole',
   'arsehole',
   'dickhead',
   'cocksuck',
-  'nigger',
-  'nigga',
-  'faggot',
   'madarchod',
   'bhenchod',
   'behenchod',
@@ -102,6 +96,15 @@ const SUBSTRING_BLOCKED_ROOTS = [
   'chutiye',
   'bhosdi',
   'gaandu',
+];
+
+// Roots whose doubled consonant prevents false positives (e.g. "Nigeria"/"Niger", "minigame", "fagot")
+// while allowing stretched vowels/consonants (e.g. "assssshooole", "niiiggggaaa").
+const DOUBLE_COLLAPSE_PATTERNS = [
+  /a+s{2,}h+o+l+e+/,
+  /n+i+g{2,}e+r+/,
+  /n+i+g{2,}a+/,
+  /f+a+g{2,}o+t+/,
 ];
 
 const MASKED_PATTERNS = [
@@ -128,10 +131,38 @@ function collapseRuns(str: string, maxRepeat: number): string {
 }
 
 function collapseSpacedLetters(str: string): string {
-  // Turns "f u c k" or "b.i.t.c.h" into "fuck" / "bitch"
+  // Turns "f u c k", "f * u * c * k", or "b.i.t.c.h" into "fuck" / "bitch"
   return str.replace(/\b(?:[a-z][\s._\-*]+){2,}[a-z]\b/g, (seq) =>
     seq.replace(/[^a-z]/g, '')
   );
+}
+
+function isBlockedToken(tok: string): boolean {
+  const collapsedTwo = collapseRuns(tok, 2);
+  const collapsedOne = collapseRuns(tok, 1);
+
+  if (
+    EXACT_BLOCKED_TERMS.has(tok) ||
+    (collapsedTwo.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedTwo)) ||
+    (collapsedOne.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedOne))
+  ) {
+    return true;
+  }
+
+  for (const root of SINGLE_COLLAPSE_ROOTS) {
+    const rootOne = collapseRuns(root, 1);
+    if (collapsedOne.includes(rootOne) || collapsedTwo.includes(root)) {
+      return true;
+    }
+  }
+
+  for (const rx of DOUBLE_COLLAPSE_PATTERNS) {
+    if (rx.test(tok)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function containsProfanity(raw: string): boolean {
@@ -148,28 +179,17 @@ export function containsProfanity(raw: string): boolean {
   }
 
   const leet = applyLeet(cleaned);
-  const deSpaced = collapseSpacedLetters(leet.replace(/[*]+/g, ''));
+  // Check original tokens, spaced-letter sequences (e.g. "f u c k"), and asterisk-stripped spaced sequences
+  const variants = [
+    leet,
+    collapseSpacedLetters(leet),
+    collapseSpacedLetters(leet.replace(/[*]+/g, '')),
+  ];
 
-  const variants = [leet, deSpaced];
   for (const variant of variants) {
     const tokens = variant.split(/[^a-z]+/).filter(Boolean);
     for (const tok of tokens) {
-      const collapsedTwo = collapseRuns(tok, 2);
-      const collapsedOne = collapseRuns(tok, 1);
-      if (
-        EXACT_BLOCKED_TERMS.has(tok) ||
-        (collapsedTwo.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedTwo)) ||
-        (collapsedOne.length >= 3 && EXACT_BLOCKED_TERMS.has(collapsedOne))
-      ) {
-        return true;
-      }
-    }
-
-    const joined = collapseRuns(variant.replace(/[^a-z]/g, ''), 1);
-    const joinedTwo = collapseRuns(variant.replace(/[^a-z]/g, ''), 2);
-    for (const root of SUBSTRING_BLOCKED_ROOTS) {
-      const rootOne = collapseRuns(root, 1);
-      if (joined.includes(rootOne) || joinedTwo.includes(root)) {
+      if (isBlockedToken(tok)) {
         return true;
       }
     }
