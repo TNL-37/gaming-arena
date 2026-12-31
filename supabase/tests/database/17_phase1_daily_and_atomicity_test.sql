@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(22);
+select plan(23);
 
 select has_column('public', 'game_tickets', 'daily_date', 'game_tickets.daily_date exists');
 select has_index('public', 'game_tickets', 'game_tickets_unique_daily_idx', 'daily unique index exists');
