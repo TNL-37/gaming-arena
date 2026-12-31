@@ -976,6 +976,7 @@ export default function App() {
                 onStartCloudGame={startGameSession}
                 onFinishCloudGame={finishGameSession}
                 onSoloServerAction={callSoloServer}
+                clockOffsetMs={clockOffsetMs}
                 onSpendLocalCoins={localWallet.spendCoins}
                 onRecordLocalWin={localWallet.recordWin}
                 onRecordLocalLoss={localWallet.recordLoss}

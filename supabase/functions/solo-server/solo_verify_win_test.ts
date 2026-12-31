@@ -282,6 +282,28 @@ Deno.test('solo-server handler covers sudoku_check mistakes, invalid inputs, and
         };
         return { data: { ok: true, ticket_id: 't-2', mode: args.p_mode, coins: 900 }, error: null };
       }
+      if (fn === 'solo_sudoku_check') {
+        const vd = (ticket?.verification_data || {}) as Record<string, unknown>;
+        const puzzle = vd.puzzle as number[][];
+        const solution = vd.solution as number[][];
+        const r = Number(args.p_r);
+        const c = Number(args.p_c);
+        const num = Number(args.p_num);
+        const mistakes = Number(vd.mistakes) || 0;
+        const maxMistakes = Number(vd.maxMistakes) || 3;
+        if (!ticket || ticket.status !== 'active' || puzzle[r]?.[c] !== 0) {
+          return { data: { ok: false, error: 'invalid_cell' }, error: null };
+        }
+        if (mistakes >= maxMistakes) {
+          return { data: { ok: false, error: 'game_over', mistakes, lost: true }, error: null };
+        }
+        if (num === solution[r][c]) {
+          return { data: { ok: true, correct: true, mistakes, lost: false }, error: null };
+        }
+        const nextMistakes = mistakes + 1;
+        ticket.verification_data = { ...vd, mistakes: nextMistakes };
+        return { data: { ok: true, correct: false, mistakes: nextMistakes, lost: nextMistakes >= maxMistakes }, error: null };
+      }
       if (fn === 'solo_finish_game_session') {
         finishArgs.push(args);
         return { data: { ok: true, payout: 0, coins: 900 }, error: null };

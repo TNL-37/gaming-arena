@@ -11,6 +11,7 @@ import {
   DIFFICULTY_LEVELS,
   chooseBestChessMove,
   getChessStatus,
+  rebuildChessFromHistory,
 } from './chessEngine';
 import {
   DEFAULT_TIME_CONTROL,
@@ -338,13 +339,14 @@ export default function ChessGame({
     typeof onlineState.clocks.b === 'number';
 
   const activeFen = isOnline ? (onlineState.fen || new Chess().fen()) : fen;
-  const activeHistory = isOnline
-    ? (Array.isArray(onlineState.history) ? onlineState.history : [])
-    : history;
+  const activeHistory = useMemo(
+    () => (isOnline ? (Array.isArray(onlineState.history) ? onlineState.history : []) : history),
+    [isOnline, onlineState.history, history]
+  );
   const activeLastMove = isOnline ? onlineState.lastMove : lastMove;
   const activeResult = isOnline ? onlineState.result : result;
 
-  const chess = useMemo(() => new Chess(activeFen), [activeFen]);
+  const chess = useMemo(() => rebuildChessFromHistory(activeHistory, activeFen), [activeHistory, activeFen]);
   const turn = chess.turn();
   const isBotTurn = mode === 'bot' && turn !== playerColor;
   const botThinking = phase === 'PLAYING' && mode === 'bot' && isBotTurn;
@@ -450,7 +452,7 @@ export default function ChessGame({
         return true;
       }
 
-      const next = new Chess(fen);
+      const next = rebuildChessFromHistory(history, fen);
       const move = next.move({ from, to, promotion: 'q' });
       if (!move) return false;
 
@@ -469,14 +471,14 @@ export default function ChessGame({
   useEffect(() => {
     if (phase !== 'PLAYING' || mode !== 'bot' || !isBotTurn) return undefined;
     const timer = setTimeout(() => {
-      const best = chooseBestChessMove(fen, difficulty);
+      const best = chooseBestChessMove(fen, difficulty, history);
       if (best) {
         executeMove(best.from, best.to);
       }
     }, 320);
 
     return () => clearTimeout(timer);
-  }, [phase, mode, isBotTurn, fen, difficulty, executeMove]);
+  }, [phase, mode, isBotTurn, fen, difficulty, history, executeMove]);
 
   const handleSquareClick = (sq) => {
     if (phase !== 'PLAYING' || botThinking || onlineBusy) return;

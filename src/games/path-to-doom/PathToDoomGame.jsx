@@ -1,11 +1,16 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
-import { isGuestStorageMode } from '../../localMatchStorage';
+import {
+  isGuestStorageMode,
+  saveLocalMatch,
+  loadLocalMatch,
+  clearLocalMatch,
+} from '../../localMatchStorage';
+import { getPrevUtcDateKey, useUtcDailyCountdown } from '../../dailyTime';
 import { loadWordStats, recordWordStats } from '../wordStats';
 import {
   PATH_DOOM_LENGTH,
   PATH_DOOM_TARGET,
-  getTodayDateKey,
   normalizeLadderWord,
   getChangedLetterIndex,
   getShortestPathToDoom,
@@ -47,9 +52,7 @@ function loadDailyMeta() {
 function recordDailyWin(todayKey) {
   const meta = loadDailyMeta();
   if (meta.lastCompleted === todayKey) return meta;
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = getTodayDateKey(yesterday);
+  const yesterdayKey = getPrevUtcDateKey(todayKey);
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
   try {
@@ -69,7 +72,14 @@ function isTypingInExternalControl(target) {
   );
 }
 
-export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost = 100 }) {
+export default function PathToDoomGame({
+  onMatchEnd,
+  onStartSession,
+  clockOffsetMs = 0,
+  currentUserId = null,
+  entryCost = 100,
+}) {
+  const { utcDateKey, countdown } = useUtcDailyCountdown(clockOffsetMs);
   const [mode, setMode] = useState('SIMPLE'); // SIMPLE | DAILY
   const [phase, setPhase] = useState('READY'); // READY | PLAYING | WON | LOST
   const [startWord, setStartWord] = useState('');
@@ -86,11 +96,12 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [dailyDoneDate, setDailyDoneDate] = useState(null);
   const [stats, setStats] = useState(() => loadWordStats(PATH_DOOM_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
-  const dateKeyRef = useRef(getTodayDateKey());
+  const dateKeyRef = useRef(utcDateKey);
   const shakeTimerRef = useRef(null);
   const ladderEndRef = useRef(null);
 
@@ -122,7 +133,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       if (busyRef.current) return;
       const normalizedMode = targetMode === 'DAILY' ? 'DAILY' : 'SIMPLE';
       const modeKey = normalizedMode.toLowerCase();
-      const todayKey = getTodayDateKey();
+      const todayKey = utcDateKey;
 
       busyRef.current = true;
       setBusy(true);
@@ -142,7 +153,15 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
           );
           if (!mountedRef.current) return;
           if (!res?.ok) {
-            setMessage(res?.message || 'COULD NOT START ROUND');
+            if (res?.error === 'daily_already_completed') {
+              const dk = res.dateKey || todayKey;
+              setDailyDoneDate(dk);
+              setMode('DAILY');
+              setPhase('READY');
+              setMessage(`DAILY ${dk} DONE \u2022 RESETS IN ${countdown} UTC`);
+            } else {
+              setMessage(res?.message || 'COULD NOT START ROUND');
+            }
             return;
           }
           if (res.ticketId) {
@@ -157,6 +176,27 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
               maxAttempts: Number(res.maxAttempts) || 8,
             };
             dateKeyRef.current = res.dateKey || todayKey;
+            if (res.resumed && normalizedMode === 'DAILY') {
+              const saved = loadLocalMatch('path-to-doom-daily', currentUserId);
+              const restoredLadder =
+                saved &&
+                saved.dateKey === dateKeyRef.current &&
+                saved.startWord === puzzle.startWord &&
+                Array.isArray(saved.ladder) &&
+                saved.ladder[0] === puzzle.startWord
+                  ? saved.ladder
+                  : [puzzle.startWord];
+              setMode('DAILY');
+              setStartWord(puzzle.startWord);
+              setGoalWord(puzzle.goalWord);
+              setMinSteps(puzzle.minSteps);
+              setMaxAttempts(puzzle.maxAttempts);
+              setLadder(restoredLadder);
+              setCurrent('');
+              setPhase('PLAYING');
+              setMessage('RESUMED TODAY\u2019S DAILY RUN');
+              return;
+            }
           } else {
             const seed = `${Date.now()}-${Math.random()}`;
             puzzle = pickPathToDoomPuzzle(modeKey, seed, todayKey);
@@ -172,6 +212,13 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
         setMinSteps(puzzle.minSteps);
         setMaxAttempts(puzzle.maxAttempts);
         setLadder([puzzle.startWord]);
+        if (normalizedMode === 'DAILY') {
+          saveLocalMatch('path-to-doom-daily', currentUserId, {
+            dateKey: dateKeyRef.current,
+            startWord: puzzle.startWord,
+            ladder: [puzzle.startWord],
+          });
+        }
         setCurrent('');
         setPhase('PLAYING');
       } finally {
@@ -179,7 +226,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
         if (mountedRef.current) setBusy(false);
       }
     },
-    [mode, onStartSession]
+    [mode, onStartSession, utcDateKey, countdown, currentUserId]
   );
 
   const handleSelectModeTab = useCallback(
@@ -231,7 +278,10 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       setPhase('WON');
       setResultOpen(true);
       if (mode === 'DAILY') {
-        setDailyMeta(recordDailyWin(dateKeyRef.current || getTodayDateKey()));
+        const dk = dateKeyRef.current || utcDateKey;
+        setDailyMeta(recordDailyWin(dk));
+        setDailyDoneDate(dk);
+        clearLocalMatch('path-to-doom-daily', currentUserId);
       }
       setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: true, attempts: nextSteps }));
       onMatchEnd?.(true, nextSteps, { steps: nextLadder });
@@ -243,10 +293,23 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       setSolutionPath(shortest);
       setPhase('LOST');
       setResultOpen(true);
+      if (mode === 'DAILY') {
+        setDailyDoneDate(dateKeyRef.current || utcDateKey);
+        clearLocalMatch('path-to-doom-daily', currentUserId);
+      }
       setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: false, attempts: nextSteps }));
       onMatchEnd?.(false, nextSteps, { steps: nextLadder });
+      return;
     }
-  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, maxAttempts, startWord]);
+
+    if (mode === 'DAILY') {
+      saveLocalMatch('path-to-doom-daily', currentUserId, {
+        dateKey: dateKeyRef.current || utcDateKey,
+        startWord,
+        ladder: nextLadder,
+      });
+    }
+  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, maxAttempts, startWord, utcDateKey, currentUserId]);
 
   const handleKey = useCallback(
     (key) => {
@@ -305,7 +368,6 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       if (current[i] !== prevWord[i]) diffIndices.push(i);
     }
   }
-  const todayKey = getTodayDateKey();
 
   return (
     <>
@@ -476,8 +538,13 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
 
           <div className="word-meta-row">
             <span style={{ color: mode === 'DAILY' ? '#c084fc' : '#22d3ee' }}>
-              {mode === 'DAILY' ? `DAILY ${todayKey}` : 'RANDOM START'}
+              {mode === 'DAILY' ? `DAILY ${utcDateKey} UTC` : 'RANDOM START'}
             </span>
+            {mode === 'DAILY' && (
+              <span style={{ color: '#94a3b8', fontSize: '7.5px' }}>
+                RESETS IN {countdown} UTC
+              </span>
+            )}
             <span style={{ color: '#facc15' }}>
               {maxAttempts > 0 ? `STEPS: ${stepsUsed}/${maxAttempts} \u2022 PAR ${minSteps}` : 'GOAL: DOOM'}
             </span>
@@ -493,7 +560,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
 
           {confirmSwitch && (
             <div className="word-confirm-strip">
-              <span>End current run &amp; switch to {confirmSwitch}?</span>
+              <span>{mode === 'DAILY' ? 'Pause daily & switch to SIMPLE? (Resume anytime today free)' : `End current run & switch to ${confirmSwitch}?`}</span>
               <div style={{ display: 'flex', gap: '6px' }}>
                 <button
                   type="button"
@@ -557,16 +624,24 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
             <button
               type="button"
               className="pixel-btn"
-              disabled={busy}
+              disabled={busy || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
               style={{ '--card-color': mode === 'DAILY' ? '#c084fc' : '#f97316', maxWidth: '320px' }}
               onClick={() => startRound(mode)}
             >
               {busy
                 ? 'STARTING...'
                 : mode === 'DAILY'
-                  ? `PLAY DAILY (\u{1FA99} ${entryCost})`
+                  ? dailyDoneDate === utcDateKey
+                    ? `DAILY DONE \u2022 ${countdown}`
+                    : `PLAY DAILY (\u{1FA99} ${entryCost})`
                   : `START SIMPLE (\u{1FA99} ${entryCost})`}
             </button>
+          ) : mode === 'DAILY' ? (
+            (phase === 'WON' || phase === 'LOST') && (
+              <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#c084fc', textAlign: 'center' }}>
+                DAILY COMPLETE \u2022 NEXT IN {countdown} UTC
+              </div>
+            )
           ) : (
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
@@ -576,7 +651,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
                 style={{ borderColor: '#22c55e', color: '#4ade80', touchAction: 'manipulation' }}
                 onClick={() => startRound(mode)}
               >
-                {mode === 'DAILY' ? 'RETRY DAILY' : 'FRESH WORD'}
+                FRESH WORD
               </button>
             </div>
           )}
@@ -646,7 +721,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
               : `${stepsUsed}/${maxAttempts} STEPS (PAR ${minSteps})`
           }
           accentColor="#22c55e"
-          onPlayAgain={() => startRound(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startRound(mode)}
           secondaryLabel={mode === 'SIMPLE' ? 'TRY DAILY' : 'SIMPLE PLAY'}
           onSecondary={() => startRound(mode === 'SIMPLE' ? 'DAILY' : 'SIMPLE')}
         />
@@ -662,7 +737,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
               : `OUT OF STEPS (${maxAttempts} MAX)`
           }
           accentColor="#f43f5e"
-          onPlayAgain={() => startRound(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startRound(mode)}
           secondaryLabel={mode === 'SIMPLE' ? 'TRY DAILY' : 'SIMPLE PLAY'}
           onSecondary={() => startRound(mode === 'SIMPLE' ? 'DAILY' : 'SIMPLE')}
         />

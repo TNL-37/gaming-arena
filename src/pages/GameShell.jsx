@@ -33,6 +33,7 @@ export default function GameShell({
   onStartCloudGame,
   onFinishCloudGame,
   onSoloServerAction,
+  clockOffsetMs = 0,
   onSpendLocalCoins,
   onRecordLocalWin,
   onRecordLocalLoss,
@@ -231,7 +232,10 @@ export default function GameShell({
       if (lockState !== 'ready') return { ok: false, error: 'locked' };
       const matchMode = String(rawMode || 'default').toLowerCase().trim() || 'default';
       if (isCloudMode) {
-        if (coins < game.cost) {
+        const allowFreeDailyCheck =
+          matchMode === 'daily' &&
+          (game.id === 'wordle' || game.id === 'path-to-doom' || game.id === 'sudoku');
+        if (!allowFreeDailyCheck && coins < game.cost) {
           const msg = `NEED ${game.cost} COINS TO PLAY \u2014 WAIT FOR REFILL OR GO BACK TO ARENA`;
           setEntryError(msg);
           return { ok: false, error: 'insufficient_coins', message: msg };
@@ -246,7 +250,9 @@ export default function GameShell({
         const res = await ticketPromise;
         if (mountedRef.current && !res.ok) {
           pendingTicketRef.current = null;
-          setTicketErrorMsg(res.message || 'Could not start match.');
+          if (res.error !== 'daily_already_completed') {
+            setTicketErrorMsg(res.message || 'Could not start match.');
+          }
         }
         return res;
       }
@@ -360,6 +366,8 @@ export default function GameShell({
     onConsumeTicket: handleConsumeTicket,
     onStartSession: handleStartSession,
     onSoloServerAction,
+    clockOffsetMs,
+    currentUserId,
     entryCost: game.cost,
     canAfford: coins >= game.cost,
     isGuest,

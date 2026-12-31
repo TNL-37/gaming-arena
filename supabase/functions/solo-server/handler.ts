@@ -3,9 +3,9 @@ import {
   MINE_DIFFS,
   WORDLE_LENGTH,
   WORDLE_MAX_ATTEMPTS,
-  evaluateWordleGuess,
+  deriveDailySeed,
   generateSudokuState,
-  isValidDailyDateKey,
+  getUtcDateKey,
   isValidSoloGameMode,
   isValidWordleGuess,
   normalizeWordleGuess,
@@ -71,6 +71,182 @@ function defaultSeed(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function buildStartPayload(
+  gameId: string,
+  mode: string,
+  meta: Record<string, unknown>,
+  seed: string,
+  utcDateKey: string,
+  dailySecret: string
+): Promise<
+  | { ok: true; verificationData: Record<string, unknown>; clientPayload: Record<string, unknown> }
+  | { ok: false; error: string; status: number }
+> {
+  let verificationData: Record<string, unknown> = { seed };
+  const clientPayload: Record<string, unknown> = {};
+
+  if (gameId === 'snake' || gameId === '2048' || gameId === 'solitaire') {
+    clientPayload.seed = seed;
+  } else if (gameId === 'minesweeper') {
+    const difficulty = mode === 'default' ? 'easy' : mode;
+    const cfg = MINE_DIFFS[difficulty] || MINE_DIFFS.easy;
+    const safeR = Number(meta.safeR);
+    const safeC = Number(meta.safeC);
+    if (
+      !Number.isInteger(safeR) || !Number.isInteger(safeC) ||
+      safeR < 0 || safeR >= cfg.rows || safeC < 0 || safeC >= cfg.cols
+    ) {
+      return { ok: false, error: 'invalid_cell', status: 400 };
+    }
+    verificationData = { seed, difficulty, safeR, safeC };
+    clientPayload.seed = seed;
+    clientPayload.safeR = safeR;
+    clientPayload.safeC = safeC;
+  } else if (gameId === 'sudoku') {
+    let dateKey: string | undefined;
+    let effectiveSeed = seed;
+    if (mode === 'daily') {
+      if (!dailySecret) {
+        return { ok: false, error: 'daily_secret_missing', status: 500 };
+      }
+      dateKey = utcDateKey;
+      effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
+    }
+    const sud = generateSudokuState(mode, effectiveSeed, dateKey, {
+      useProvidedSeed: mode === 'daily',
+    });
+    verificationData = { ...sud, filled: {} };
+    // NEVER return solution to the client
+    clientPayload.puzzle = sud.puzzle;
+    clientPayload.dateKey = sud.dateKey;
+    clientPayload.maxHints = sud.maxHints;
+    clientPayload.maxMistakes = sud.maxMistakes;
+  } else if (gameId === 'dots-and-boxes') {
+    const gridSize = Number(meta.gridSize);
+    const playerCount = Number(meta.playerCount);
+    const mask = validateBotMask('dots-and-boxes', mode, playerCount, meta.botMask);
+    if (![5, 7, 9].includes(gridSize) || !mask) {
+      return { ok: false, error: 'invalid_mode', status: 400 };
+    }
+    verificationData = { seed, gridSize, playerCount, botMask: mask };
+    clientPayload.seed = seed;
+  } else if (gameId === 'ludo') {
+    const playerCount = Number(meta.playerCount);
+    const mask = validateBotMask('ludo', mode, playerCount, meta.botMask);
+    if (!mask) {
+      return { ok: false, error: 'invalid_mode', status: 400 };
+    }
+    verificationData = { seed, playerCount, botMask: mask };
+    clientPayload.seed = seed;
+  } else if (gameId === 'wordle') {
+    let dateKey: string | undefined;
+    let effectiveSeed = seed;
+    if (mode === 'daily') {
+      if (!dailySecret) {
+        return { ok: false, error: 'daily_secret_missing', status: 500 };
+      }
+      dateKey = utcDateKey;
+      effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
+    }
+    const target = pickWordleTarget('simple', effectiveSeed);
+    verificationData = {
+      seed: effectiveSeed,
+      mode,
+      dateKey: dateKey || null,
+      target,
+      guesses: [],
+      maxAttempts: WORDLE_MAX_ATTEMPTS,
+      won: false,
+      finished: false,
+    };
+    // NEVER return target to the client
+    clientPayload.wordLength = WORDLE_LENGTH;
+    clientPayload.maxAttempts = WORDLE_MAX_ATTEMPTS;
+    clientPayload.dateKey = dateKey || null;
+  } else if (gameId === 'path-to-doom') {
+    let dateKey: string | undefined;
+    let effectiveSeed = seed;
+    if (mode === 'daily') {
+      if (!dailySecret) {
+        return { ok: false, error: 'daily_secret_missing', status: 500 };
+      }
+      dateKey = utcDateKey;
+      effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
+    }
+    const puzzle = pickPathToDoomPuzzle('simple', effectiveSeed);
+    verificationData = {
+      seed: effectiveSeed,
+      mode,
+      dateKey: dateKey || null,
+      startWord: puzzle.startWord,
+      goalWord: puzzle.goalWord,
+      minSteps: puzzle.minSteps,
+      maxAttempts: puzzle.maxAttempts,
+    };
+    clientPayload.startWord = puzzle.startWord;
+    clientPayload.goalWord = puzzle.goalWord;
+    clientPayload.minSteps = puzzle.minSteps;
+    clientPayload.maxAttempts = puzzle.maxAttempts;
+    clientPayload.dateKey = dateKey || null;
+  } else if (gameId === 'chess') {
+    const rawColor = String(meta.colorChoice || 'w').toLowerCase();
+    const playerColor = rawColor === 'b'
+      ? 'b'
+      : rawColor === 'random'
+        ? (parseInt(seed.slice(0, 2), 16) % 2 === 0 ? 'w' : 'b')
+        : 'w';
+    verificationData = { seed, playerColor };
+    clientPayload.playerColor = playerColor;
+  }
+
+  return { ok: true, verificationData, clientPayload };
+}
+
+function buildSafeResumePayload(
+  gameId: string,
+  data: Record<string, unknown>,
+  fallbackDateKey: string,
+  nowIso: string
+): Record<string, unknown> {
+  const rs =
+    data.resume_state && typeof data.resume_state === 'object' && !Array.isArray(data.resume_state)
+      ? (data.resume_state as Record<string, unknown>)
+      : {};
+  const out: Record<string, unknown> = {
+    resumed: true,
+    dateKey: (typeof data.date_key === 'string' ? data.date_key : typeof rs.dateKey === 'string' ? rs.dateKey : fallbackDateKey),
+    serverNow: typeof data.server_now === 'string' ? data.server_now : nowIso,
+  };
+
+  if (gameId === 'wordle') {
+    out.wordLength = Number(rs.wordLength) || WORDLE_LENGTH;
+    out.maxAttempts = Number(rs.maxAttempts) || WORDLE_MAX_ATTEMPTS;
+    out.guesses = Array.isArray(rs.guesses) ? rs.guesses : [];
+    out.won = Boolean(rs.won);
+    out.finished = Boolean(rs.finished);
+    if (out.finished && !out.won && typeof rs.answer === 'string') {
+      out.answer = rs.answer;
+    }
+  } else if (gameId === 'sudoku') {
+    if (Array.isArray(rs.puzzle)) out.puzzle = rs.puzzle;
+    out.mistakes = Number(rs.mistakes) || 0;
+    out.hintsUsed = Number(rs.hintsUsed) || 0;
+    out.maxHints = Number(rs.maxHints) || 3;
+    out.maxMistakes = Number(rs.maxMistakes) || 3;
+    out.filled =
+      rs.filled && typeof rs.filled === 'object' && !Array.isArray(rs.filled)
+        ? rs.filled
+        : {};
+  } else if (gameId === 'path-to-doom') {
+    out.startWord = rs.startWord;
+    out.goalWord = rs.goalWord || 'doom';
+    out.minSteps = Number(rs.minSteps) || 3;
+    out.maxAttempts = Number(rs.maxAttempts) || 7;
+  }
+
+  return out;
+}
+
 export function createSoloHandler(deps: SoloHandlerDeps) {
   const makeSeed = deps.randomSeed ?? defaultSeed;
   const getNow = deps.now ?? (() => new Date());
@@ -82,6 +258,7 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
       const supabaseUrl = deps.getEnv('SUPABASE_URL')!;
       const anonKey = deps.getEnv('SUPABASE_ANON_KEY')!;
       const serviceKey = deps.getEnv('SUPABASE_SERVICE_ROLE_KEY')!;
+      const dailySecret = (deps.getEnv('DAILY_SEED_SECRET') || '').trim();
 
       const authHeader = req.headers.get('Authorization');
       if (!authHeader) {
@@ -112,118 +289,83 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           return jsonResponse(req, { ok: false, error: 'invalid_mode' }, 400);
         }
 
+        const nowDate = getNow();
         const seed = makeSeed();
-        let verificationData: Record<string, unknown> = { seed };
-        const clientPayload: Record<string, unknown> = {};
-
-        if (gameId === 'snake' || gameId === '2048' || gameId === 'solitaire') {
-          clientPayload.seed = seed;
-        } else if (gameId === 'minesweeper') {
-          const difficulty = mode === 'default' ? 'easy' : mode;
-          const cfg = MINE_DIFFS[difficulty] || MINE_DIFFS.easy;
-          const safeR = Number(meta.safeR);
-          const safeC = Number(meta.safeC);
-          if (
-            !Number.isInteger(safeR) || !Number.isInteger(safeC) ||
-            safeR < 0 || safeR >= cfg.rows || safeC < 0 || safeC >= cfg.cols
-          ) {
-            return jsonResponse(req, { ok: false, error: 'invalid_cell' }, 400);
-          }
-          verificationData = { seed, difficulty, safeR, safeC };
-          clientPayload.seed = seed;
-          clientPayload.safeR = safeR;
-          clientPayload.safeC = safeC;
-        } else if (gameId === 'sudoku') {
-          let dateKey: string | undefined;
-          if (mode === 'daily') {
-            const rawDate = typeof meta.dateKey === 'string' ? meta.dateKey.trim() : '';
-            const utcToday = getNow().toISOString().slice(0, 10);
-            dateKey = rawDate && isValidDailyDateKey(rawDate, getNow()) ? rawDate : utcToday;
-          }
-          const sud = generateSudokuState(mode, seed, dateKey);
-          verificationData = sud;
-          // NEVER return solution to the client
-          clientPayload.puzzle = sud.puzzle;
-          clientPayload.dateKey = sud.dateKey;
-          clientPayload.maxHints = sud.maxHints;
-          clientPayload.maxMistakes = sud.maxMistakes;
-        } else if (gameId === 'dots-and-boxes') {
-          const gridSize = Number(meta.gridSize);
-          const playerCount = Number(meta.playerCount);
-          const mask = validateBotMask('dots-and-boxes', mode, playerCount, meta.botMask);
-          if (![5, 7, 9].includes(gridSize) || !mask) {
-            return jsonResponse(req, { ok: false, error: 'invalid_mode' }, 400);
-          }
-          verificationData = { seed, gridSize, playerCount, botMask: mask };
-          clientPayload.seed = seed;
-        } else if (gameId === 'ludo') {
-          const playerCount = Number(meta.playerCount);
-          const mask = validateBotMask('ludo', mode, playerCount, meta.botMask);
-          if (!mask) {
-            return jsonResponse(req, { ok: false, error: 'invalid_mode' }, 400);
-          }
-          verificationData = { seed, playerCount, botMask: mask };
-          clientPayload.seed = seed;
-        } else if (gameId === 'wordle') {
-          let dateKey: string | undefined;
-          if (mode === 'daily') {
-            const rawDate = typeof meta.dateKey === 'string' ? meta.dateKey.trim() : '';
-            const utcToday = getNow().toISOString().slice(0, 10);
-            dateKey = rawDate && isValidDailyDateKey(rawDate, getNow()) ? rawDate : utcToday;
-          }
-          const target = pickWordleTarget(mode, seed, dateKey);
-          verificationData = {
-            seed,
-            mode,
-            dateKey: dateKey || null,
-            target,
-            guesses: [],
-            maxAttempts: WORDLE_MAX_ATTEMPTS,
-            won: false,
-            finished: false,
-          };
-          // NEVER return target to the client
-          clientPayload.wordLength = WORDLE_LENGTH;
-          clientPayload.maxAttempts = WORDLE_MAX_ATTEMPTS;
-          clientPayload.dateKey = dateKey || null;
-        } else if (gameId === 'path-to-doom') {
-          let dateKey: string | undefined;
-          if (mode === 'daily') {
-            const rawDate = typeof meta.dateKey === 'string' ? meta.dateKey.trim() : '';
-            const utcToday = getNow().toISOString().slice(0, 10);
-            dateKey = rawDate && isValidDailyDateKey(rawDate, getNow()) ? rawDate : utcToday;
-          }
-          const puzzle = pickPathToDoomPuzzle(mode, seed, dateKey);
-          verificationData = {
-            seed,
-            mode,
-            dateKey: dateKey || null,
-            startWord: puzzle.startWord,
-            goalWord: puzzle.goalWord,
-            minSteps: puzzle.minSteps,
-            maxAttempts: puzzle.maxAttempts,
-          };
-          clientPayload.startWord = puzzle.startWord;
-          clientPayload.goalWord = puzzle.goalWord;
-          clientPayload.minSteps = puzzle.minSteps;
-          clientPayload.maxAttempts = puzzle.maxAttempts;
-          clientPayload.dateKey = dateKey || null;
-        } else if (gameId === 'chess') {
-          const rawColor = String(meta.colorChoice || 'w').toLowerCase();
-          const playerColor = rawColor === 'b'
-            ? 'b'
-            : rawColor === 'random'
-              ? (parseInt(seed.slice(0, 2), 16) % 2 === 0 ? 'w' : 'b')
-              : 'w';
-          verificationData = { seed, playerColor };
-          clientPayload.playerColor = playerColor;
+        let utcDateKey = getUtcDateKey(nowDate);
+        let built = await buildStartPayload(gameId, mode, meta, seed, utcDateKey, dailySecret);
+        if (!built.ok) {
+          return jsonResponse(req, { ok: false, error: built.error }, built.status);
         }
 
-        const { data, error } = await admin.rpc('solo_start_game_session', {
+        let { data, error } = await admin.rpc('solo_start_game_session', {
           p_user_id: user.id,
           p_game_id: gameId,
           p_mode: mode,
-          p_verification_data: verificationData,
+          p_verification_data: built.verificationData,
+        });
+
+        // Handle UTC midnight rollover between Edge clock and Postgres clock once
+        if (
+          !error &&
+          data &&
+          !data.ok &&
+          data.error === 'daily_date_mismatch' &&
+          mode === 'daily' &&
+          typeof data.server_date_key === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(data.server_date_key)
+        ) {
+          utcDateKey = data.server_date_key;
+          built = await buildStartPayload(gameId, mode, meta, seed, utcDateKey, dailySecret);
+          if (!built.ok) {
+            return jsonResponse(req, { ok: false, error: built.error }, built.status);
+          }
+          ({ data, error } = await admin.rpc('solo_start_game_session', {
+            p_user_id: user.id,
+            p_game_id: gameId,
+            p_mode: mode,
+            p_verification_data: built.verificationData,
+          }));
+        }
+
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        if (!data.ok) {
+          return jsonResponse(req, {
+            ...data,
+            ...(mode === 'daily' ? { dateKey: data.date_key ?? utcDateKey, serverNow: data.server_now ?? nowDate.toISOString() } : {}),
+          });
+        }
+        if (data.resumed) {
+          return jsonResponse(req, {
+            ...data,
+            ...buildSafeResumePayload(gameId, data, utcDateKey, nowDate.toISOString()),
+          });
+        }
+        return jsonResponse(req, {
+          ...data,
+          ...built.clientPayload,
+          serverNow: data.server_now ?? nowDate.toISOString(),
+        });
+      }
+
+      if (action === 'sudoku_hint') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        const r = Number(body?.r);
+        const c = Number(body?.c);
+        if (!ticketId || !Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r > 8 || c < 0 || c > 8) {
+          return jsonResponse(req, { ok: false, error: 'invalid_cell' }, 400);
+        }
+
+        const { data, error } = await admin.rpc('solo_sudoku_hint', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_r: r,
+          p_c: c,
         });
         if (error || !data) {
           return jsonResponse(
@@ -232,85 +374,37 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
             400
           );
         }
-        if (!data.ok) return jsonResponse(req, data);
-        return jsonResponse(req, { ...data, ...clientPayload });
+        return jsonResponse(req, data, data.ok ? 200 : 400);
       }
 
-      if (action === 'sudoku_check' || action === 'sudoku_hint') {
+      if (action === 'sudoku_check') {
         const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
         const r = Number(body?.r);
         const c = Number(body?.c);
-        if (!ticketId || !Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r > 8 || c < 0 || c > 8) {
-          return jsonResponse(req, { ok: false, error: 'invalid_cell' }, 400);
-        }
-
-        const { data: ticket, error: tErr } = await admin
-          .from('game_tickets')
-          .select('id, game_id, status, verification_data')
-          .eq('id', ticketId)
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-        if (tErr || !ticket || ticket.status !== 'active' || ticket.game_id !== 'sudoku') {
-          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
-        }
-
-        const vData = (ticket.verification_data || {}) as Record<string, unknown>;
-        const puzzle = vData.puzzle as number[][];
-        const solution = vData.solution as number[][];
-        const mistakes = Number(vData.mistakes) || 0;
-        const maxMistakes = Number(vData.maxMistakes) || 3;
-        const hintsUsed = Number(vData.hintsUsed) || 0;
-        const maxHints = Number(vData.maxHints) || 3;
-
-        if (!Array.isArray(puzzle) || !Array.isArray(solution) || puzzle[r]?.[c] !== 0) {
-          return jsonResponse(req, { ok: false, error: 'invalid_cell' }, 400);
-        }
-        if (mistakes >= maxMistakes) {
-          return jsonResponse(req, { ok: false, error: 'game_over', mistakes, lost: true }, 400);
-        }
-
-        if (action === 'sudoku_hint') {
-          if (hintsUsed >= maxHints) {
-            return jsonResponse(req, { ok: false, error: 'no_hints_left', hintsLeft: 0 }, 400);
-          }
-          const nextHints = hintsUsed + 1;
-          const { error: uErr } = await admin
-            .from('game_tickets')
-            .update({ verification_data: { ...vData, hintsUsed: nextHints } })
-            .eq('id', ticketId)
-            .eq('user_id', user.id)
-            .eq('status', 'active');
-          if (uErr) return jsonResponse(req, { ok: false, error: 'request_failed' }, 500);
-          return jsonResponse(req, {
-            ok: true,
-            value: solution[r][c],
-            hintsLeft: Math.max(0, maxHints - nextHints),
-          });
-        }
-
         const num = Number(body?.num);
-        if (!Number.isInteger(num) || num < 1 || num > 9) {
+        if (
+          !ticketId ||
+          !Number.isInteger(r) || !Number.isInteger(c) || r < 0 || r > 8 || c < 0 || c > 8 ||
+          !Number.isInteger(num) || num < 1 || num > 9
+        ) {
           return jsonResponse(req, { ok: false, error: 'invalid_cell' }, 400);
         }
-        const correct = num === solution[r][c];
-        if (correct) {
-          return jsonResponse(req, { ok: true, correct: true, mistakes, lost: false });
-        }
-        const nextMistakes = mistakes + 1;
-        const { error: uErr } = await admin
-          .from('game_tickets')
-          .update({ verification_data: { ...vData, mistakes: nextMistakes } })
-          .eq('id', ticketId)
-          .eq('user_id', user.id)
-          .eq('status', 'active');
-        if (uErr) return jsonResponse(req, { ok: false, error: 'request_failed' }, 500);
-        return jsonResponse(req, {
-          ok: true,
-          correct: false,
-          mistakes: nextMistakes,
-          lost: nextMistakes >= maxMistakes,
+
+        const { data, error } = await admin.rpc('solo_sudoku_check', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_r: r,
+          p_c: c,
+          p_num: num,
         });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        return jsonResponse(req, data, data.ok ? 200 : 400);
       }
 
       if (action === 'wordle_guess') {
@@ -323,60 +417,19 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           return jsonResponse(req, { ok: false, error: 'invalid_word' }, 400);
         }
 
-        const { data: ticket, error: tErr } = await admin
-          .from('game_tickets')
-          .select('id, game_id, status, verification_data')
-          .eq('id', ticketId)
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-        if (tErr || !ticket || ticket.status !== 'active' || ticket.game_id !== 'wordle') {
-          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
-        }
-
-        const vData = (ticket.verification_data || {}) as Record<string, unknown>;
-        const target = normalizeWordleGuess(vData.target);
-        const maxAttempts = Number(vData.maxAttempts) || WORDLE_MAX_ATTEMPTS;
-        const guesses = Array.isArray(vData.guesses) ? [...vData.guesses] : [];
-
-        if (target.length !== WORDLE_LENGTH) {
-          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
-        }
-        if (Boolean(vData.finished) || guesses.length >= maxAttempts) {
-          return jsonResponse(req, { ok: false, error: 'game_over', lost: !vData.won }, 400);
-        }
-
-        const states = evaluateWordleGuess(guess, target);
-        const nextGuesses = [...guesses, { guess, states }];
-        const won = states.every((st) => st === 'correct');
-        const lost = !won && nextGuesses.length >= maxAttempts;
-        const finished = won || lost;
-
-        const { error: uErr } = await admin
-          .from('game_tickets')
-          .update({
-            verification_data: {
-              ...vData,
-              guesses: nextGuesses,
-              won,
-              finished,
-            },
-          })
-          .eq('id', ticketId)
-          .eq('user_id', user.id)
-          .eq('status', 'active');
-
-        if (uErr) return jsonResponse(req, { ok: false, error: 'request_failed' }, 500);
-
-        return jsonResponse(req, {
-          ok: true,
-          guess,
-          states,
-          guessesCount: nextGuesses.length,
-          won,
-          lost,
-          ...(lost ? { answer: target } : {}),
+        const { data, error } = await admin.rpc('solo_wordle_guess', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_guess: guess,
         });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        return jsonResponse(req, data, data.ok ? 200 : 400);
       }
 
       if (action === 'finish') {

@@ -150,8 +150,39 @@ function minimax(chess, depth, alpha, beta, maximizingWhite) {
   }
 }
 
-export function chooseBestChessMove(fen, difficulty = 'medium') {
-  const chess = new Chess(fen);
+export function rebuildChessFromHistory(history, fallbackFen = '') {
+  const safeFen = typeof fallbackFen === 'string' ? fallbackFen.trim() : '';
+  if (Array.isArray(history) && history.length > 0) {
+    const replay = new Chess();
+    let ok = true;
+    for (const san of history) {
+      if (typeof san !== 'string' || !san) {
+        ok = false;
+        break;
+      }
+      try {
+        const m = replay.move(san);
+        if (!m) {
+          ok = false;
+          break;
+        }
+      } catch {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      if (!safeFen) return replay;
+      const rKey = replay.fen().split(' ').slice(0, 4).join(' ');
+      const fKey = safeFen.split(' ').slice(0, 4).join(' ');
+      if (rKey === fKey) return replay;
+    }
+  }
+  return safeFen ? new Chess(safeFen) : new Chess();
+}
+
+export function chooseBestChessMove(fen, difficulty = 'medium', history = null) {
+  const chess = rebuildChessFromHistory(history, fen);
   const moves = orderMoves(chess.moves({ verbose: true }));
   if (moves.length === 0) return null;
 

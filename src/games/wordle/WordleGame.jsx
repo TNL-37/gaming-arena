@@ -2,10 +2,10 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ResultModal from '../../components/ResultModal';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { loadWordStats, recordWordStats } from '../wordStats';
+import { getPrevUtcDateKey, useUtcDailyCountdown } from '../../dailyTime';
 import {
   WORDLE_LENGTH,
   WORDLE_MAX_ATTEMPTS,
-  getTodayDateKey,
   normalizeWordleGuess,
   isValidWordleGuess,
   pickWordleTarget,
@@ -46,9 +46,7 @@ function loadDailyMeta() {
 function recordDailyWin(todayKey) {
   const meta = loadDailyMeta();
   if (meta.lastCompleted === todayKey) return meta;
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = getTodayDateKey(yesterday);
+  const yesterdayKey = getPrevUtcDateKey(todayKey);
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
   try {
@@ -68,7 +66,14 @@ function isTypingInExternalControl(target) {
   );
 }
 
-export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAction, entryCost = 100 }) {
+export default function WordleGame({
+  onMatchEnd,
+  onStartSession,
+  onSoloServerAction,
+  clockOffsetMs = 0,
+  entryCost = 100,
+}) {
+  const { utcDateKey, countdown } = useUtcDailyCountdown(clockOffsetMs);
   const [mode, setMode] = useState('SIMPLE'); // SIMPLE | DAILY
   const [phase, setPhase] = useState('READY'); // READY | PLAYING | WON | LOST
   const [rows, setRows] = useState([]); // [{ guess, states }]
@@ -80,13 +85,14 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null); // 'SIMPLE' | 'DAILY' | null
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [dailyDoneDate, setDailyDoneDate] = useState(null);
   const [stats, setStats] = useState(() => loadWordStats(WORDLE_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
   const ticketIdRef = useRef(null);
   const localTargetRef = useRef(null);
-  const dateKeyRef = useRef(getTodayDateKey());
+  const dateKeyRef = useRef(utcDateKey);
   const shakeTimerRef = useRef(null);
 
   useEffect(() => {
@@ -113,7 +119,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
       if (busyRef.current) return;
       const normalizedMode = targetMode === 'DAILY' ? 'DAILY' : 'SIMPLE';
       const modeKey = normalizedMode.toLowerCase();
-      const todayKey = getTodayDateKey();
+      const todayKey = utcDateKey;
 
       busyRef.current = true;
       setBusy(true);
@@ -132,12 +138,49 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
           );
           if (!mountedRef.current) return;
           if (!res?.ok) {
-            setMessage(res?.message || 'COULD NOT START ROUND');
+            if (res?.error === 'daily_already_completed') {
+              const dk = res.dateKey || todayKey;
+              setDailyDoneDate(dk);
+              setMode('DAILY');
+              setPhase('READY');
+              setMessage(`DAILY ${dk} DONE \u2022 RESETS IN ${countdown} UTC`);
+            } else {
+              setMessage(res?.message || 'COULD NOT START ROUND');
+            }
             return;
           }
           if (res.ticketId) {
             ticketIdRef.current = res.ticketId;
-            dateKeyRef.current = res.dateKey || todayKey;
+            const resolvedDate = res.dateKey || todayKey;
+            dateKeyRef.current = resolvedDate;
+            if (res.resumed && normalizedMode === 'DAILY') {
+              const resumedRows = Array.isArray(res.guesses) ? res.guesses : [];
+              setMode('DAILY');
+              setRows(resumedRows);
+              setCurrent('');
+              if (res.finished) {
+                setDailyDoneDate(resolvedDate);
+                if (res.won) {
+                  ticketIdRef.current = null;
+                  setRevealedAnswer('');
+                  setPhase('WON');
+                  setResultOpen(true);
+                  setDailyMeta(recordDailyWin(resolvedDate));
+                  onMatchEnd?.(true, resumedRows.length, { guesses: resumedRows.map((r) => r.guess) });
+                } else {
+                  ticketIdRef.current = null;
+                  setRevealedAnswer(typeof res.answer === 'string' ? res.answer.toUpperCase() : '');
+                  setPhase('LOST');
+                  setResultOpen(true);
+                  onMatchEnd?.(false, resumedRows.length, { guesses: resumedRows.map((r) => r.guess) });
+                }
+              } else {
+                setRevealedAnswer('');
+                setPhase('PLAYING');
+                setMessage('RESUMED TODAY\u2019S DAILY ROUND');
+              }
+              return;
+            }
           } else {
             const seed = `${Date.now()}-${Math.random()}`;
             localTargetRef.current = pickWordleTarget(modeKey, seed, todayKey);
@@ -157,7 +200,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
         if (mountedRef.current) setBusy(false);
       }
     },
-    [mode, onStartSession]
+    [mode, onStartSession, onMatchEnd, utcDateKey, countdown]
   );
 
   const handleSelectModeTab = useCallback(
@@ -245,12 +288,17 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
         setPhase('WON');
         setResultOpen(true);
         if (mode === 'DAILY') {
-          setDailyMeta(recordDailyWin(dateKeyRef.current || getTodayDateKey()));
+          const dk = dateKeyRef.current || utcDateKey;
+          setDailyMeta(recordDailyWin(dk));
+          setDailyDoneDate(dk);
         }
         setStats(recordWordStats(WORDLE_STATS_KEY, { won: true, attempts: nextRows.length }));
         onMatchEnd?.(true, nextRows.length, { guesses: nextRows.map((r) => r.guess) });
       } else if (lost) {
         ticketIdRef.current = null;
+        if (mode === 'DAILY') {
+          setDailyDoneDate(dateKeyRef.current || utcDateKey);
+        }
         setRevealedAnswer(answer);
         setPhase('LOST');
         setResultOpen(true);
@@ -261,7 +309,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
     }
-  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd]);
+  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd, utcDateKey]);
 
   const handleKey = useCallback(
     (key) => {
@@ -304,7 +352,6 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
   }, [phase, resultOpen, handleKey]);
 
   const activeRowIndex = phase === 'PLAYING' ? rows.length : -1;
-  const todayKey = getTodayDateKey();
 
   return (
     <>
@@ -378,8 +425,13 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
 
           <div className="word-meta-row">
             <span style={{ color: mode === 'DAILY' ? '#c084fc' : '#22d3ee' }}>
-              {mode === 'DAILY' ? `DAILY ${todayKey}` : 'RANDOM WORD'}
+              {mode === 'DAILY' ? `DAILY ${utcDateKey} UTC` : 'RANDOM WORD'}
             </span>
+            {mode === 'DAILY' && (
+              <span style={{ color: '#94a3b8', fontSize: '7.5px' }}>
+                RESETS IN {countdown} UTC
+              </span>
+            )}
             <span style={{ color: '#facc15' }}>
               TRIES: {rows.length}/{WORDLE_MAX_ATTEMPTS}
             </span>
@@ -395,7 +447,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
 
           {confirmSwitch && (
             <div className="word-confirm-strip">
-              <span>End current round &amp; switch to {confirmSwitch}?</span>
+              <span>{mode === 'DAILY' ? 'Pause daily & switch to SIMPLE? (Resume anytime today free)' : `End current round & switch to ${confirmSwitch}?`}</span>
               <div style={{ display: 'flex', gap: '6px' }}>
                 <button
                   type="button"
@@ -459,16 +511,24 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
             <button
               type="button"
               className="pixel-btn"
-              disabled={busy}
+              disabled={busy || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
               style={{ '--card-color': mode === 'DAILY' ? '#c084fc' : '#22c55e', maxWidth: '320px' }}
               onClick={() => startRound(mode)}
             >
               {busy
                 ? 'STARTING...'
                 : mode === 'DAILY'
-                  ? `PLAY DAILY (\u{1FA99} ${entryCost})`
+                  ? dailyDoneDate === utcDateKey
+                    ? `DAILY DONE \u2022 ${countdown}`
+                    : `PLAY DAILY (\u{1FA99} ${entryCost})`
                   : `START SIMPLE (\u{1FA99} ${entryCost})`}
             </button>
+          ) : mode === 'DAILY' ? (
+            (phase === 'WON' || phase === 'LOST') && (
+              <div style={{ fontFamily: 'var(--font-pixel)', fontSize: '8px', color: '#c084fc', textAlign: 'center' }}>
+                DAILY COMPLETE \u2022 NEXT IN {countdown} UTC
+              </div>
+            )
           ) : (
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
               <button
@@ -478,7 +538,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
                 style={{ borderColor: '#22c55e', color: '#4ade80', touchAction: 'manipulation' }}
                 onClick={() => startRound(mode)}
               >
-                {mode === 'DAILY' ? 'RETRY DAILY' : 'FRESH WORD'}
+                FRESH WORD
               </button>
             </div>
           )}
@@ -560,7 +620,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
               : `SOLVED IN ${rows.length}/${WORDLE_MAX_ATTEMPTS}`
           }
           accentColor="#22c55e"
-          onPlayAgain={() => startRound(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startRound(mode)}
           secondaryLabel={mode === 'SIMPLE' ? 'TRY DAILY' : 'SIMPLE PLAY'}
           onSecondary={() => startRound(mode === 'SIMPLE' ? 'DAILY' : 'SIMPLE')}
         />
@@ -572,7 +632,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
           title="OUT OF TRIES"
           subtitle={`WORD WAS: ${revealedAnswer || 'UNKNOWN'} \u2022 MODE: ${mode}`}
           accentColor="#f43f5e"
-          onPlayAgain={() => startRound(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startRound(mode)}
           secondaryLabel={mode === 'SIMPLE' ? 'TRY DAILY' : 'SIMPLE PLAY'}
           onSecondary={() => startRound(mode === 'SIMPLE' ? 'DAILY' : 'SIMPLE')}
         />

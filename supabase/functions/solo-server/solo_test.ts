@@ -127,6 +127,24 @@ Deno.test('solo-server handler blocks unauth, hides Sudoku solution, enforces hi
         };
         return { data: { ok: true, ticket_id: 't-1', mode: args.p_mode, coins: 950 }, error: null };
       }
+      if (fn === 'solo_sudoku_hint') {
+        const vd = (storedTicket?.verification_data || {}) as Record<string, unknown>;
+        const puzzle = vd.puzzle as number[][];
+        const solution = vd.solution as number[][];
+        const r = Number(args.p_r);
+        const c = Number(args.p_c);
+        const hintsUsed = Number(vd.hintsUsed) || 0;
+        const maxHints = Number(vd.maxHints) || 3;
+        if (!storedTicket || storedTicket.status !== 'active' || puzzle[r]?.[c] !== 0) {
+          return { data: { ok: false, error: 'invalid_cell' }, error: null };
+        }
+        if (hintsUsed >= maxHints) {
+          return { data: { ok: false, error: 'no_hints_left', hintsLeft: 0 }, error: null };
+        }
+        const nextHints = hintsUsed + 1;
+        storedTicket.verification_data = { ...vd, hintsUsed: nextHints };
+        return { data: { ok: true, value: solution[r][c], hintsLeft: Math.max(0, maxHints - nextHints) }, error: null };
+      }
       if (fn === 'solo_finish_game_session') {
         finishCalls.push(args);
         return { data: { ok: true, payout: 50, coins: 1000 }, error: null };

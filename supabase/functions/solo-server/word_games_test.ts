@@ -48,6 +48,48 @@ function makeMockHandler() {
           error: null,
         });
       }
+      if (fn === 'solo_wordle_guess') {
+        const t = tickets.get(String(args.p_ticket_id));
+        if (!t || t.user_id !== String(args.p_user_id) || t.status !== 'active' || t.game_id !== 'wordle') {
+          return Promise.resolve({ data: { ok: false, error: 'invalid_or_used_ticket' }, error: null });
+        }
+        const vd = t.verification_data;
+        const guesses = Array.isArray(vd.guesses) ? [...vd.guesses] : [];
+        const maxAttempts = Number(vd.maxAttempts) || 6;
+        if (Boolean(vd.finished) || guesses.length >= maxAttempts) {
+          return Promise.resolve({ data: { ok: false, error: 'game_over', lost: !vd.won }, error: null });
+        }
+        const g = String(args.p_guess || '').toLowerCase();
+        const target = String(vd.target || '').toLowerCase();
+        const states = Array(5).fill('absent');
+        const counts: Record<string, number> = {};
+        for (let i = 0; i < 5; i++) {
+          if (g[i] === target[i]) states[i] = 'correct';
+          else counts[target[i]] = (counts[target[i]] || 0) + 1;
+        }
+        for (let i = 0; i < 5; i++) {
+          if (states[i] !== 'correct' && counts[g[i]] > 0) {
+            states[i] = 'present';
+            counts[g[i]] -= 1;
+          }
+        }
+        guesses.push({ guess: g, states });
+        const won = states.every((st) => st === 'correct');
+        const lost = !won && guesses.length >= maxAttempts;
+        t.verification_data = { ...vd, guesses, won, finished: won || lost };
+        return Promise.resolve({
+          data: {
+            ok: true,
+            guess: g,
+            states,
+            guessesCount: guesses.length,
+            won,
+            lost,
+            ...(lost ? { answer: target } : {}),
+          },
+          error: null,
+        });
+      }
       if (fn === 'solo_finish_game_session') {
         lastFinishArgs = { ...args };
         const t = tickets.get(String(args.p_ticket_id));
@@ -97,7 +139,9 @@ function makeMockHandler() {
         ? 'https://example.supabase.co'
         : k === 'SUPABASE_ANON_KEY'
           ? 'anon-key'
-          : 'service-key',
+          : k === 'DAILY_SEED_SECRET'
+            ? 'test-daily-seed-secret-word-games'
+            : 'service-key',
     createUserClient: () => userClient,
     createAdminClient: () => adminClient,
     randomSeed: () => 'fixed-seed-word-games-01',

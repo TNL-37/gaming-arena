@@ -1,11 +1,11 @@
 import { isGuestStorageMode } from '../../localMatchStorage';
+import { getPrevUtcDateKey, useUtcDailyCountdown } from '../../dailyTime';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
   DIFFICULTIES,
   MAX_HINTS,
   MAX_MISTAKES,
-  getTodayDateKey,
   generatePuzzle,
   generateDailyPuzzle,
 } from './sudokuEngine';
@@ -31,9 +31,7 @@ function recordDailyWin(todayKey) {
   const meta = loadDailyMeta();
   if (meta.lastCompleted === todayKey) return meta;
 
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayKey = getTodayDateKey(yesterday);
+  const yesterdayKey = getPrevUtcDateKey(todayKey);
 
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
@@ -45,7 +43,13 @@ function recordDailyWin(todayKey) {
   return updated;
 }
 
-export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAction }) {
+export default function SudokuGame({
+  onMatchEnd,
+  onStartSession,
+  onSoloServerAction,
+  clockOffsetMs = 0,
+}) {
+  const { utcDateKey, countdown } = useUtcDailyCountdown(clockOffsetMs);
   const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
   const [puzzleData, setPuzzleData] = useState(() =>
     onStartSession && onSoloServerAction
@@ -59,6 +63,8 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
   const [won, setWon] = useState(false);
   const [lost, setLost] = useState(false);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [dailyDoneDate, setDailyDoneDate] = useState(null);
+  const [dailyStatusMsg, setDailyStatusMsg] = useState('');
 
   const hasTicketRef = useRef(false);
   const hasMadeMoveRef = useRef(false);
@@ -74,23 +80,66 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
     startingRef.current = true;
     try {
       const res = await onStartSession(targetMode.toLowerCase(), {
-        dateKey: targetMode === 'DAILY' ? getTodayDateKey() : undefined,
+        dateKey: targetMode === 'DAILY' ? utcDateKey : undefined,
       });
-      if (!res?.ok) return res;
+      if (!res?.ok) {
+        if (targetMode === 'DAILY' && res?.error === 'daily_already_completed') {
+          const dk = res.dateKey || utcDateKey;
+          const emptyGrid = Array.from({ length: 9 }, () => Array(9).fill(0));
+          setPuzzleData({ puzzle: emptyGrid, solution: null });
+          setBoard(emptyGrid.map((row) => [...row]));
+          setDailyDoneDate(dk);
+          setDailyStatusMsg(`DAILY ${dk} ALREADY COMPLETED`);
+        }
+        return res;
+      }
       hasTicketRef.current = true;
       ticketIdRef.current = res.ticketId || null;
       if (Array.isArray(res.puzzle)) {
         const serverData = { puzzle: res.puzzle, solution: null };
+        const nextBoard = res.puzzle.map((row) => [...row]);
+        if (res.resumed && res.filled && typeof res.filled === 'object') {
+          for (const [k, v] of Object.entries(res.filled)) {
+            const parts = k.split('-');
+            const rr = Number(parts[0]);
+            const cc = Number(parts[1]);
+            const num = Number(v);
+            if (
+              Number.isInteger(rr) && Number.isInteger(cc) &&
+              rr >= 0 && rr <= 8 && cc >= 0 && cc <= 8 &&
+              res.puzzle[rr]?.[cc] === 0 &&
+              Number.isInteger(num) && num >= 1 && num <= 9
+            ) {
+              nextBoard[rr][cc] = num;
+            }
+          }
+        }
         setPuzzleData(serverData);
-        setBoard(res.puzzle.map((row) => [...row]));
+        setBoard(nextBoard);
         setWrongCells(new Set());
+        if (res.resumed && targetMode === 'DAILY') {
+          const restoredMistakes = Math.max(0, Number(res.mistakes) || 0);
+          const maxM = Number(res.maxMistakes) || MAX_MISTAKES;
+          const maxH = Number(res.maxHints) || MAX_HINTS;
+          const restoredHintsUsed = Math.max(0, Number(res.hintsUsed) || 0);
+          setMistakes(restoredMistakes);
+          setHintsLeft(Math.max(0, maxH - restoredHintsUsed));
+          if (restoredMistakes >= maxM) {
+            setLost(true);
+            setDailyDoneDate(res.dateKey || utcDateKey);
+            hasTicketRef.current = false;
+            onMatchEnd?.(false, null, { board: nextBoard });
+          } else {
+            setDailyStatusMsg('RESUMED TODAY\u2019S DAILY PUZZLE');
+          }
+        }
         return { ok: true, puzzle: res.puzzle, ticketId: res.ticketId || null };
       }
       return { ok: true, puzzle: puzzleData.puzzle, ticketId: res.ticketId || null };
     } finally {
       startingRef.current = false;
     }
-  }, [mode, onStartSession, puzzleData.puzzle]);
+  }, [mode, onStartSession, puzzleData.puzzle, utcDateKey, onMatchEnd]);
 
   useEffect(() => {
     if (didInitRef.current || !onStartSession || !onSoloServerAction) return;
@@ -104,6 +153,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
       hasMadeMoveRef.current = false;
       ticketIdRef.current = null;
       setWrongCells(new Set());
+      setDailyStatusMsg('');
       setMode(nextMode);
       setSelected(null);
       setMistakes(0);
@@ -118,16 +168,16 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
 
       const data =
         nextMode === 'DAILY'
-          ? generateDailyPuzzle(getTodayDateKey())
+          ? generateDailyPuzzle(utcDateKey)
           : generatePuzzle(DIFFICULTIES[nextMode]);
       setPuzzleData(data);
       setBoard(data.puzzle.map((r) => [...r]));
     },
-    [mode, onStartSession, onSoloServerAction, ensureServerPuzzle]
+    [mode, onStartSession, onSoloServerAction, ensureServerPuzzle, utcDateKey]
   );
 
   const placeNumber = useCallback(
-    async (num) => {
+    async (num, skipServerCheck = false) => {
       if (!selected || won || lost || startingRef.current) return false;
       const [r, c] = selected;
       let activePuzzle = puzzleData.puzzle;
@@ -160,7 +210,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         return true;
       }
 
-      if (onSoloServerAction && activeTicketId) {
+      if (onSoloServerAction && activeTicketId && !skipServerCheck) {
         const check = await onSoloServerAction({
           action: 'sudoku_check',
           ticketId: activeTicketId,
@@ -181,6 +231,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
             setLost(true);
             hasTicketRef.current = false;
             hasMadeMoveRef.current = false;
+            if (mode === 'DAILY') setDailyDoneDate(utcDateKey);
             onMatchEnd?.(false, null, { board: next });
           }
           return true;
@@ -196,7 +247,8 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
           hasTicketRef.current = false;
           hasMadeMoveRef.current = false;
           if (mode === 'DAILY') {
-            setDailyMeta(recordDailyWin(getTodayDateKey()));
+            setDailyMeta(recordDailyWin(utcDateKey));
+            setDailyDoneDate(utcDateKey);
           }
           onMatchEnd?.(true, null, { board: next });
         }
@@ -234,13 +286,14 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         hasTicketRef.current = false;
         hasMadeMoveRef.current = false;
         if (mode === 'DAILY') {
-          setDailyMeta(recordDailyWin(getTodayDateKey()));
+          setDailyMeta(recordDailyWin(utcDateKey));
+          setDailyDoneDate(utcDateKey);
         }
         onMatchEnd?.(true, null, { board: next });
       }
       return true;
     },
-    [selected, won, lost, mistakes, puzzleData, board, mode, wrongCells, onStartSession, onSoloServerAction, ensureServerPuzzle, onMatchEnd]
+    [selected, won, lost, mistakes, puzzleData, board, mode, wrongCells, onStartSession, onSoloServerAction, ensureServerPuzzle, onMatchEnd, utcDateKey]
   );
 
   const handleHint = async () => {
@@ -258,7 +311,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
       });
       if (!res?.ok || !Number.isInteger(res.value)) return;
       setHintsLeft(Number.isFinite(res.hintsLeft) ? res.hintsLeft : Math.max(0, hintsLeft - 1));
-      await placeNumber(res.value);
+      await placeNumber(res.value, true);
       return;
     }
     if (puzzleData.puzzle[r][c] !== 0) return;
@@ -309,14 +362,33 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         }}
       >
         <span style={{ color: '#a855f7' }}>
-          {mode === 'DAILY' ? `DAILY ${getTodayDateKey()}` : `MODE: ${mode}`}
+          {mode === 'DAILY' ? `DAILY ${utcDateKey} UTC` : `MODE: ${mode}`}
         </span>
+        {mode === 'DAILY' && (
+          <span style={{ color: '#94a3b8' }}>RESETS IN {countdown} UTC</span>
+        )}
         <span style={{ color: '#facc15' }}>HINTS: {hintsLeft}/{MAX_HINTS}</span>
         <span style={{ color: '#f43f5e' }}>ERR: {mistakes}/{MAX_MISTAKES}</span>
       </div>
 
       </div>
 
+      {mode === 'DAILY' && (dailyDoneDate === utcDateKey || dailyStatusMsg) && (
+        <div
+          role="status"
+          style={{
+            fontFamily: 'var(--font-pixel)',
+            fontSize: '8px',
+            color: dailyDoneDate === utcDateKey ? '#fb7185' : '#4ade80',
+            textAlign: 'center',
+            padding: '4px 8px',
+          }}
+        >
+          {dailyDoneDate === utcDateKey
+            ? `DAILY COMPLETED \u2022 RESETS IN ${countdown} UTC`
+            : dailyStatusMsg}
+        </div>
+      )}
       <div className="game-board-slot">
       <div
         className="game-board-frame"
@@ -382,7 +454,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
           <button
             key={n}
             className="pixel-tab"
-            disabled={won || lost}
+            disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
             style={{ minWidth: '36px', padding: 'clamp(8px, 2vw, 10px) clamp(10px, 2.6vw, 12px)', touchAction: 'manipulation' }}
             onClick={() => placeNumber(n)}
           >
@@ -391,7 +463,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         ))}
         <button
           className="pixel-tab"
-          disabled={won || lost}
+          disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
           style={{ touchAction: 'manipulation' }}
           onClick={() => placeNumber(0)}
         >
@@ -399,7 +471,7 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
         </button>
         <button
           className="pixel-tab"
-          disabled={hintsLeft <= 0 || won || lost}
+          disabled={hintsLeft <= 0 || won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
           style={{
             borderColor: hintsLeft > 0 && !won && !lost ? '#facc15' : '#475569',
             color: hintsLeft > 0 && !won && !lost ? '#facc15' : '#64748b',
@@ -425,7 +497,9 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
               : `MODE: ${mode} \u2022 MISTAKES: ${mistakes}/${MAX_MISTAKES}`
           }
           accentColor="#a855f7"
-          onPlayAgain={() => startNewGame(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startNewGame(mode)}
+          secondaryLabel={mode === 'DAILY' ? 'PLAY EASY' : undefined}
+          onSecondary={mode === 'DAILY' ? () => startNewGame('EASY') : undefined}
         />
       )}
       {lost && (
@@ -434,7 +508,9 @@ export default function SudokuGame({ onMatchEnd, onStartSession, onSoloServerAct
           title="GAME OVER"
           subtitle={`TOO MANY MISTAKES (${mistakes}/${MAX_MISTAKES}) \u2022 MODE: ${mode}`}
           accentColor="#f43f5e"
-          onPlayAgain={() => startNewGame(mode)}
+          onPlayAgain={mode === 'DAILY' ? undefined : () => startNewGame(mode)}
+          secondaryLabel={mode === 'DAILY' ? 'PLAY EASY' : undefined}
+          onSecondary={mode === 'DAILY' ? () => startNewGame('EASY') : undefined}
         />
       )}
     </div>

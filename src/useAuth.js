@@ -21,6 +21,9 @@ function mapSessionError(code, fallback) {
   if (code === 'guest_private_only') return 'Guests can only play in private online rooms.';
   if (code === 'unverified_win' || code === 'invalid_replay') return 'Match result could not be verified by the server.';
   if (code === 'no_hints_left') return 'No hints remaining for this puzzle.';
+  if (code === 'daily_already_completed') return 'Today\u2019s daily challenge is already completed. Come back after 00:00 UTC!';
+  if (code === 'daily_secret_missing') return 'Daily challenge server secret is not configured yet.';
+  if (code === 'daily_date_mismatch') return 'Daily date rolled over at midnight UTC. Please try again.';
   return fallback;
 }
 
@@ -486,11 +489,15 @@ export function useAuth() {
         return {
           ok: false,
           error: data.error,
+          status: data.status ?? null,
+          dateKey: data.dateKey ?? data.date_key ?? null,
+          serverNow: data.serverNow ?? data.server_now ?? null,
           message: mapSessionError(data.error, 'Could not start match.'),
         };
       }
       return {
         ok: true,
+        resumed: Boolean(data.resumed),
         ticketId: data.ticket_id,
         mode: data.mode || safeMode,
         entryCost: data.entry_cost,
@@ -500,15 +507,23 @@ export function useAuth() {
         safeR: data.safeR,
         safeC: data.safeC,
         puzzle: data.puzzle ?? null,
-        dateKey: data.dateKey ?? null,
+        dateKey: data.dateKey ?? data.date_key ?? null,
         maxHints: data.maxHints,
         maxMistakes: data.maxMistakes,
+        mistakes: data.mistakes,
+        hintsUsed: data.hintsUsed,
+        filled: data.filled && typeof data.filled === 'object' && !Array.isArray(data.filled) ? data.filled : null,
         playerColor: data.playerColor ?? null,
         wordLength: data.wordLength,
         maxAttempts: data.maxAttempts,
+        guesses: Array.isArray(data.guesses) ? data.guesses : null,
+        won: typeof data.won === 'boolean' ? data.won : null,
+        finished: typeof data.finished === 'boolean' ? data.finished : null,
+        answer: typeof data.answer === 'string' ? data.answer : null,
         startWord: data.startWord ?? null,
         goalWord: data.goalWord ?? null,
         minSteps: data.minSteps,
+        serverNow: data.serverNow ?? data.server_now ?? null,
       };
     },
     [userId, callSoloServer, applyServerSnapshot, syncCloudWallet]

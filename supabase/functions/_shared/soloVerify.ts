@@ -442,11 +442,17 @@ function sudokuCountSolutions(board: number[][], limit = 2): number {
   return count;
 }
 
-export function generateSudokuState(mode: string, seed: string, dateKey?: string) {
+export function generateSudokuState(
+  mode: string,
+  seed: string,
+  dateKey?: string,
+  options?: { useProvidedSeed?: boolean }
+) {
   const safeMode = mode in SUDOKU_REMOVALS ? mode : 'easy';
-  const rng = safeMode === 'daily' && dateKey
-    ? createSeededRng(`gaming-arena-daily-${dateKey}`)
-    : createSeededRng(seed);
+  const rng =
+    safeMode === 'daily' && dateKey && !options?.useProvidedSeed
+      ? createSeededRng(`gaming-arena-daily-${dateKey}`)
+      : createSeededRng(seed);
   const solution = Array.from({ length: 9 }, () => Array(9).fill(0));
   sudokuSolve(solution, rng);
   const puzzle = solution.map((row) => [...row]);
@@ -477,12 +483,34 @@ export function generateSudokuState(mode: string, seed: string, dateKey?: string
   };
 }
 
+export function getUtcDateKey(now = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+export async function deriveDailySeed(
+  secret: string,
+  gameId: string,
+  utcDateKey: string
+): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    enc.encode(`gaming-arena-daily-v1:${gameId}:${utcDateKey}`)
+  );
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function isValidDailyDateKey(dateKey: string, now = new Date()): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
-  const parsed = Date.parse(`${dateKey}T00:00:00Z`);
-  if (!Number.isFinite(parsed)) return false;
-  const diffDays = Math.abs(parsed - now.getTime()) / (24 * 60 * 60 * 1000);
-  return diffDays <= 1.5;
+  return dateKey === getUtcDateKey(now);
 }
 
 export function verifySudokuSolution(
