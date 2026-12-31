@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/TNL-37/gaming-arena/actions/workflows/ci.yml)
 
-A full-stack retro arcade web app built with **React 19**, **React Router 7**, **Vite 8**, and **Supabase** (Auth, PostgreSQL RLS, Realtime, `pg_cron`, and Deno Edge Functions).
+A full-stack retro arcade web app featuring **10 classic games** (7 single-player + 3 multiplayer), built with **React 19**, **React Router 7**, **Vite 8**, and **Supabase** (Auth, PostgreSQL RLS, Realtime, `pg_cron`, and Deno Edge Functions).
 
 **Play live:** https://gaming-arena-pro.vercel.app
 
@@ -25,8 +25,9 @@ A full-stack retro arcade web app built with **React 19**, **React Router 7**, *
 - **Cleanup Helper:** `public._cleanup_expired_guests()` deletes anonymous guest rows older than 24 hours that are not in active rooms.
 
 ### Single-Player & Arcade Economy
-- Minesweeper (per-mode best times), Snake (per-mode survival times/scores), Solitaire, Sudoku (3-mistake loss), and 2048 alongside local/vs-Bot Chess, Dots & Boxes, and Ludo (Ludo King rules, dice tumble, non-merging SVG pawns, and 4-color `HOME` center with celebration animation and persistent finished pawns).
-- **Server-Verified Solo & Bot Wins:** Solo and local/bot match sessions start and settle through the **`solo-server`** Edge Function using deterministic seeded replays (`_shared/seededRng.js`, `_shared/soloVerify.ts`) and server-side Sudoku puzzle, hint, and mistake validation (migration `025`). Direct client calls to `start_game_session`, `finish_game_session`, `solo_start_game_session`, `solo_finish_game_session`, and direct `game_tickets` reads are revoked (`service_role` only).
+- Minesweeper (per-mode best times), Snake (per-mode survival times/scores), Solitaire, Sudoku (3-mistake loss), 2048, **Wordle**, and **Path to Doom** alongside local/vs-Bot Chess, Dots & Boxes, and Ludo (Ludo King rules, dice tumble, non-merging SVG pawns, and 4-color `HOME` center with celebration animation and persistent finished pawns).
+- **Wordle & Path to Doom (10 Total Games):** Added **Wordle** (`wordle`, custom green badge with white **W** via `GameIcon`, 5-letter target in 6 tries with 16,119 dictionary words and 1,134 curated answers) and **Path to Doom** (`path-to-doom`, 4-letter word ladder to `DOOM` with 7,279 dictionary words and 782 BFS-verified solvable starts at par + 4 steps). Both offer **Simple Play** and **Daily Challenge** modes (100-coin entry, +10/-3 Simple & +16/-4 Daily trophies, 15s anti-farming minimum), Daily streaks, local stats via `wordStats.js` (**win streak**, **best streak**, **wins/played**, **best-attempt** corner pill, and horizontal **attempts/steps vs. games won** bar graph; skipped in guest mode), and responsive portrait/landscape/Fullscreen layouts.
+- **Server-Verified Solo & Bot Wins:** Solo and local/bot match sessions start and settle through the **`solo-server`** Edge Function using deterministic seeded replays (`_shared/seededRng.js`, `_shared/soloVerify.ts`) server-side Sudoku puzzle, hint, and mistake validation (migration `025`), plus server-side Wordle guess checks (`wordle_guess`, keeping the target hidden until loss/settlement) and Path to Doom word-ladder replay verification (migration `027`). Direct client calls to `start_game_session`, `finish_game_session`, `solo_start_game_session`, `solo_finish_game_session`, and direct `game_tickets` reads are revoked (`service_role` only).
 - Coin wallet with automatic timed refills, daily login streak, win streak multipliers, leaderboards, and Web Audio retro SFX/music sliders.
 
 ### Admin Dashboard (`/admin`)
@@ -37,19 +38,18 @@ A full-stack retro arcade web app built with **React 19**, **React Router 7**, *
 - **Installable PWA:** In-app install/share modal (`InstallAppModal` / `usePwaInstall`) with standalone home-screen support via `vite-plugin-pwa`.
 - **Mobile & Touch Controls:** Safe-area layout (`viewport-fit=cover`), live swipe controls for Snake and 2048 with the D-pad hidden on touch-only devices, single-finger scrolling (`overflow-x: clip`, `touch-action: pan-x pan-y`), zoom lock (`maximum-scale=1.0, user-scalable=no`), and Google Translate prompt suppression (`translate="no"`, `notranslate`).
 - **Responsive Auto-Fit & Fullscreen Mode:** Every game in `GameShell` includes a **FULLSCREEN** toggle (native Fullscreen API with CSS viewport fallback for browsers like iOS Safari) that hides the topbar (username, coins, streaks, audio) and global toasts while keeping the game board, in-game controls, **RoomChat**, **How to Play**, **Back to Arena**, and **Exit Fullscreen**. Boards, pieces, tiles, and digits scale automatically across mobile/desktop portrait and landscape layouts using viewport units and CSS container queries.
-- **Wordle & Path to Doom (10 Total Games):** Added **Wordle** (`wordle`, 5-letter target in 6 tries with 16,119 dictionary words and 1,134 curated answers) and **Path to Doom** (`path-to-doom`, 4-letter word ladder to `DOOM` with 7,279 dictionary words and 782 BFS-verified solvable starts at par + 4 steps), each with **Simple Play** and **Daily Challenge** modes (daily streaks, 100-coin entry, +10/-3 Simple & +16/-4 Daily trophies, 15s anti-farming minimum). Both games use server-side verification in `solo-server` (`wordle_guess` keeps the Wordle answer hidden until loss/settlement; Path to Doom replays every rung server-side) and scale responsively across portrait, landscape, and Fullscreen mode.
 - **Android TWA Verification:** `public/.well-known/assetlinks.json` serves Digital Asset Links for `app.vercel.gaming_arena_pro.twa`. Signed `.apk`/`.aab` packages and keystores stay outside this repository.
 
 ## Tech Stack
 - **Frontend:** React 19, React Router 7, Vite 8, `vite-plugin-pwa`
 - **Backend:** Supabase (PostgreSQL + RLS, Auth incl. Anonymous Sign-Ins, Realtime, `pg_cron`, Deno Edge Functions)
 - **Edge Functions (6):**
-  - `solo-server` — server-verified solo/bot session start & finish, deterministic replay verification (`_shared/soloVerify.ts`, `_shared/seededRng.js`), and server-side Sudoku hints/checks
+  - `solo-server` — server-verified solo/bot session start & finish, deterministic replay verification (`_shared/soloVerify.ts`, `_shared/seededRng.js`), server-side Sudoku hints/checks, Wordle guess checks (`wordle_guess`, target hidden until loss/settlement), and Path to Doom word-ladder replay verification
   - `chess-server` — room lifecycle, server-validated moves, timeouts/disconnect claims, Elo matchmaking queue (`queue_join`, `queue_heartbeat`, `queue_cancel`)
   - `dots-server` & `ludo-server` — room lifecycle (`create`, `join`, `start`, `leave`, `cancel`, `check_expiry`), server-validated moves, timeouts/disconnect claims
   - `chat-server` — quick-chat/text validation, profanity 3-strike enforcement, and ban recovery appeal email delivery
   - `feedback-server` — player feedback report submission and optional email notification
-- **Database Migrations:** 25 files (`20260101000001` through `20260101000026`; `006` is skipped)
+- **Database Migrations:** 26 files (`20260101000001` through `20260101000027`; `006` is skipped)
 
 ## Setup
 
@@ -64,8 +64,8 @@ VITE_SUPABASE_PUBLISHABLE_KEY=<YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY>
 Without these variables configured, the app falls back to local/offline mode for single-player and local games.
 
 ### 2. Apply Database Migrations
-Apply the 25 migration files in order (`20260101000001` through `20260101000026`; there is no `006` file):
-- **CLI (fresh project):** `npx supabase db push`
+Apply the 26 migration files in order (`20260101000001` through `20260101000027`; there is no `006` file):
+- **CLI (fresh or linked project):** `npx supabase db push --remote --yes` (after `npx supabase link --project-ref <PROJECT_REF>`)
 - **Manual:** Paste and run each SQL file sequentially in **Supabase -> SQL Editor**. Ensure `pg_cron`, Realtime, and Anonymous Sign-Ins (for Guest Mode) are enabled on the project.
 
 ### 3. Edge Function Secrets (Supabase)
@@ -80,15 +80,15 @@ Configure these under **Supabase -> Edge Functions -> Secrets** (never commit se
 `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by Supabase. If Resend secrets are omitted, ban appeals still save in `public.ban_appeals` with `email_sent = false`.
 
 ### 4. Deploy Edge Functions
-Deploy all 6 functions via Supabase CLI (replace `<PROJECT_REF>` with your project ref; CLI `3.7.0` also uses `--remote=<PROJECT_REF>`):
+Deploy all 6 functions via Supabase CLI (replace `<PROJECT_REF>` with your project ref; CLI `3.8.0` uses `--remote=<PROJECT_REF>`, `--use-api` to bundle without Docker, and `--yes` for non-interactive deploys):
 
 ```bash
-npx supabase functions deploy solo-server --project-ref <PROJECT_REF>
-npx supabase functions deploy chess-server --project-ref <PROJECT_REF>
-npx supabase functions deploy dots-server --project-ref <PROJECT_REF>
-npx supabase functions deploy ludo-server --project-ref <PROJECT_REF>
-npx supabase functions deploy chat-server --project-ref <PROJECT_REF>
-npx supabase functions deploy feedback-server --project-ref <PROJECT_REF>
+npx supabase functions deploy solo-server --remote=<PROJECT_REF> --use-api --yes
+npx supabase functions deploy chess-server --remote=<PROJECT_REF> --use-api --yes
+npx supabase functions deploy dots-server --remote=<PROJECT_REF> --use-api --yes
+npx supabase functions deploy ludo-server --remote=<PROJECT_REF> --use-api --yes
+npx supabase functions deploy chat-server --remote=<PROJECT_REF> --use-api --yes
+npx supabase functions deploy feedback-server --remote=<PROJECT_REF> --use-api --yes
 ```
 
 ### 5. Local Development
@@ -110,9 +110,9 @@ npm run build
 
 ## Testing & CI
 GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
-- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 83 files), Vitest with v8 coverage (**75 tests across 11 files — 97.94% statements / 91.62% branches / 98.79% functions / 99.53% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
-- **`deno-tests` (Deno v2.x):** `deno test --allow-env --node-modules-dir=none supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server` (**43 tests** across `http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `chat-server/handler_test.ts`, `solo-server/solo_test.ts`, and `solo-server/solo_verify_win_test.ts`).
-- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 15 pgTAP suites (**314 assertions**, `01_schema_rls_test.sql` through `15_admin_exclude_guests_test.sql`).
+- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 94 files), Vitest with v8 coverage (**81 tests across 12 files — 97.94% statements / 91.62% branches / 98.79% functions / 99.53% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
+- **`deno-tests` (Deno v2.x):** `deno test --allow-env --node-modules-dir=none supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server` (**46 tests** across `http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `chat-server/handler_test.ts`, `solo-server/solo_test.ts`, `solo-server/solo_verify_win_test.ts`, and `solo-server/word_games_test.ts`).
+- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 16 pgTAP suites (**328 assertions**, `01_schema_rls_test.sql` through `16_wordle_and_path_to_doom_test.sql`).
 
 ## Known Limits & Test Backlog
 - **Skipped migration number:** `20260101000006` is skipped; existing timestamps should be left as-is to stay aligned with Supabase's migration history.
