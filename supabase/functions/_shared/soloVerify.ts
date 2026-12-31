@@ -1,4 +1,9 @@
 import { Chess } from 'npm:chess.js@1.4.0';
+import {
+  chooseBestChessMoveWithChess,
+  getChessStatus,
+  rebuildChessFromHistoryWithChess,
+} from './chessRules.js';
 import { createSeededRng, decodeDirectionRle } from './seededRng.js';
 import { getMovableTokens, shouldAutoSelectToken, applyTokenMove, chooseBestBotToken } from './ludoRules.js';
 import {
@@ -23,7 +28,32 @@ export {
   pickWordleTarget,
   evaluateWordleGuess,
   pickPathToDoomPuzzle,
+  getChessStatus,
 };
+
+export function rebuildChessFromHistory(history: unknown, fallbackFen = ''): Chess {
+  return rebuildChessFromHistoryWithChess(Chess, history, fallbackFen);
+}
+
+export function chooseBestChessMove(
+  fen: string,
+  difficulty = 'medium',
+  history: unknown = null,
+  rng: () => number = Math.random
+) {
+  return chooseBestChessMoveWithChess(Chess, fen, difficulty, history, rng);
+}
+
+export function chessDifficultyFromMode(mode: string): 'easy' | 'medium' | 'hard' {
+  const m = String(mode || '').toLowerCase();
+  if (m === 'bot_easy') return 'easy';
+  if (m === 'bot_hard') return 'hard';
+  return 'medium';
+}
+
+export function createNewChess() {
+  return new Chess();
+}
 
 export interface VerifyResult {
   verified: boolean;
@@ -969,10 +999,14 @@ export function verifyLudoReplay(
 // Chess replay verifier (local bot / local_pvp)
 // ============================================================================
 export function verifyChessReplay(
-  vData: { mode: string; playerColor?: 'w' | 'b' },
+  vData: { mode: string; playerColor?: 'w' | 'b'; history?: unknown },
   replay: Record<string, unknown>
 ): VerifyResult {
-  const history = Array.isArray(replay?.history) ? replay.history : null;
+  // Bot games ONLY verify against server-stored ticket history; client replays are ignored.
+  const isLocalPvp = vData.mode === 'local_pvp';
+  const history = isLocalPvp
+    ? (Array.isArray(replay?.history) ? replay.history : null)
+    : (Array.isArray(vData.history) ? vData.history : null);
   if (!history || history.length === 0 || history.length > 500) {
     return { verified: false, won: false, score: null, error: 'invalid_replay' };
   }
@@ -1170,6 +1204,7 @@ export function verifySoloGameReplay(
       {
         mode,
         playerColor: verificationData.playerColor === 'b' ? 'b' : 'w',
+        history: verificationData.history,
       },
       rep
     );

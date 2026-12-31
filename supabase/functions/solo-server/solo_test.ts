@@ -96,17 +96,25 @@ Deno.test('Ludo replay rejects out-of-range human choice', () => {
   assertEquals(bad.verified, false);
 });
 
-Deno.test('Chess replay verifies Scholar Mate and prevents flipped playerColor claim', () => {
-  const scholarsMate = ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#'];
-  const whiteWin = verifyChessReplay({ mode: 'bot_easy', playerColor: 'w' }, { history: scholarsMate });
-  assertEquals(whiteWin.verified, true);
-  assertEquals(whiteWin.won, true);
+Deno.test('Chess replay ignores forged client history for bots and verifies server history', () => {
+  const foolsMate = ['f3', 'e5', 'g4', 'Qh4#'];
+  const forged = verifyChessReplay({ mode: 'bot_easy', playerColor: 'b' }, { history: foolsMate });
+  assertEquals(forged.verified, false);
 
-  const blackClaim = verifyChessReplay({ mode: 'bot_easy', playerColor: 'b' }, { history: scholarsMate });
+  const scholarsMate = ['e4', 'e5', 'Qh5', 'Nc6', 'Bc4', 'Nf6', 'Qxf7#'];
+  const serverWin = verifyChessReplay({ mode: 'bot_easy', playerColor: 'w', history: scholarsMate }, {});
+  assertEquals(serverWin.verified, true);
+  assertEquals(serverWin.won, true);
+
+  const blackClaim = verifyChessReplay({ mode: 'bot_easy', playerColor: 'b', history: scholarsMate }, {});
   assertEquals(blackClaim.verified, true);
   assertEquals(blackClaim.won, false);
 
-  const illegal = verifyChessReplay({ mode: 'bot_easy', playerColor: 'w' }, { history: ['e4', 'e4'] });
+  const localPvp = verifyChessReplay({ mode: 'local_pvp', playerColor: 'w' }, { history: scholarsMate });
+  assertEquals(localPvp.verified, true);
+  assertEquals(localPvp.won, true);
+
+  const illegal = verifyChessReplay({ mode: 'bot_easy', playerColor: 'w', history: ['e4', 'e4'] }, {});
   assertEquals(illegal.verified, false);
 });
 

@@ -68,6 +68,7 @@ function playMoveCueFromSan(san) {
 export default function ChessGame({
   onMatchEnd,
   onStartSession,
+  onSoloServerAction = null,
   entryCost = 200,
   currentUserId: propUserId = null,
   initialRoom = null,
@@ -115,6 +116,12 @@ export default function ChessGame({
     initialLocal && Array.isArray(initialLocal.history) ? initialLocal.history : []
   );
   const [result, setResult] = useState(null);
+  const [soloTicketId, setSoloTicketId] = useState(null);
+  const [soloBusy, setSoloBusy] = useState(false);
+  const [soloError, setSoloError] = useState('');
+  const soloTicketIdRef = useRef(null);
+  const soloPlyRef = useRef(0);
+  const onSoloServerActionRef = useRef(onSoloServerAction);
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
@@ -161,6 +168,10 @@ export default function ChessGame({
     onSyncWalletRef.current = onSyncWallet;
   }, [onSyncWallet]);
 
+  useEffect(() => {
+    onSoloServerActionRef.current = onSoloServerAction;
+  }, [onSoloServerAction]);
+
   const refreshChessRatings = useCallback(async () => {
     if (!supabase || !isSupabaseConfigured || !currentUserId || isGuest) return;
     try {
@@ -178,13 +189,13 @@ export default function ChessGame({
   }, [currentUserId, isGuest]);
 
   useEffect(() => {
-    if (mode === 'online') return;
+    if (mode === 'online' || soloTicketId) return;
     if (phase === 'PLAYING') {
       saveLocalMatch('chess', currentUserId, { phase, mode, difficulty, playerColor, colorChoice, fen, lastMove, history });
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('chess', currentUserId);
     }
-  }, [mode, phase, difficulty, playerColor, colorChoice, fen, lastMove, history, currentUserId]);
+  }, [mode, phase, difficulty, playerColor, colorChoice, fen, lastMove, history, currentUserId, soloTicketId]);
 
   useEffect(() => {
     if (propUserId || !isSupabaseConfigured || !supabase) return;
@@ -348,8 +359,9 @@ export default function ChessGame({
 
   const chess = useMemo(() => rebuildChessFromHistory(activeHistory, activeFen), [activeHistory, activeFen]);
   const turn = chess.turn();
+  const isServerBot = mode === 'bot' && Boolean(soloTicketId) && Boolean(onSoloServerAction);
   const isBotTurn = mode === 'bot' && turn !== playerColor;
-  const botThinking = phase === 'PLAYING' && mode === 'bot' && isBotTurn;
+  const botThinking = phase === 'PLAYING' && mode === 'bot' && (isServerBot ? soloBusy : isBotTurn);
   const isMyOnlineTurn = isOnline && myOnlineSeat?.color === turn;
 
   const liveClocks = hasServerClocks
@@ -375,10 +387,18 @@ export default function ChessGame({
 
   const legalTargets = useMemo(() => {
     if (!selectedSq || phase !== 'PLAYING') return [];
-    if (mode === 'bot' && isBotTurn) return [];
+    if (mode === 'bot' && (isBotTurn || soloBusy)) return [];
     if (isOnline && (!isMyOnlineTurn || onlineBusy)) return [];
     return chess.moves({ square: selectedSq, verbose: true }).map((m) => m.to);
-  }, [chess, selectedSq, phase, mode, isBotTurn, isOnline, isMyOnlineTurn, onlineBusy]);
+  }, [chess, selectedSq, phase, mode, isBotTurn, soloBusy, isOnline, isMyOnlineTurn, onlineBusy]);
+
+  const clearSoloBotState = useCallback(() => {
+    soloTicketIdRef.current = null;
+    soloPlyRef.current = 0;
+    setSoloTicketId(null);
+    setSoloBusy(false);
+    setSoloError('');
+  }, []);
 
   const startGame = async () => {
     if (mode === 'online') {
@@ -386,11 +406,14 @@ export default function ChessGame({
       setPhase('ONLINE_LOBBY');
       return;
     }
+    clearSoloBotState();
     const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
+    let startRes = null;
     let serverColor = null;
     if (onStartSession) {
       const res = await onStartSession(matchMode, { colorChoice });
       if (!res?.ok) return;
+      startRes = res;
       if (res.playerColor === 'w' || res.playerColor === 'b') serverColor = res.playerColor;
     }
     if (mode === 'bot') {
@@ -399,29 +422,44 @@ export default function ChessGame({
         : colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
       setPlayerColor(resolvedColor);
     }
+    const useServerBot = mode === 'bot' && Boolean(startRes?.ticketId) && Boolean(onSoloServerActionRef.current);
     const fresh = new Chess();
-    setFen(fresh.fen());
+    if (useServerBot) {
+      const startHist = Array.isArray(startRes.history) ? startRes.history : [];
+      const startFen = typeof startRes.fen === 'string' && startRes.fen ? startRes.fen : fresh.fen();
+      const startPly = Number.isInteger(startRes.ply) ? startRes.ply : startHist.length;
+      soloTicketIdRef.current = startRes.ticketId;
+      soloPlyRef.current = startPly;
+      setSoloTicketId(startRes.ticketId);
+      setFen(startFen);
+      setLastMove(startRes.lastMove || null);
+      setHistory(startHist);
+      if (startRes.botMove?.san) playMoveCueFromSan(startRes.botMove.san);
+    } else {
+      setFen(fresh.fen());
+      setLastMove(null);
+      setHistory([]);
+    }
     setSelectedSq(null);
-    setLastMove(null);
-    setHistory([]);
     setResult(null);
     setPhase('PLAYING');
   };
 
   const finishIfOver = useCallback(
-    (nextChess, fullHistory = history) => {
+    (nextChess, fullHistory = history, colorOverride = playerColor) => {
       const status = getChessStatus(nextChess);
       if (!status.isOver) return false;
       setResult(status);
       setPhase('OVER');
+      clearSoloBotState();
       if (mode === 'bot' && status.winner !== 'draw') {
-        onMatchEnd?.(status.winner === playerColor, null, { history: fullHistory });
+        onMatchEnd?.(status.winner === colorOverride, null, { history: fullHistory });
       } else if (mode === 'pvp' && status.winner !== 'draw') {
         onMatchEnd?.(true, null, { history: fullHistory });
       }
       return true;
     },
-    [mode, playerColor, history, onMatchEnd]
+    [mode, playerColor, history, onMatchEnd, clearSoloBotState]
   );
 
   const executeMove = useCallback(
@@ -452,6 +490,71 @@ export default function ChessGame({
         return true;
       }
 
+      if (isServerBot) {
+        const ticketId = soloTicketIdRef.current;
+        const callSolo = onSoloServerActionRef.current;
+        if (!ticketId || !callSolo || soloBusy) return false;
+        setSoloBusy(true);
+        setSoloError('');
+        setSelectedSq(null);
+        const res = await callSolo({
+          action: 'chess_move',
+          ticketId,
+          expectedPly: soloPlyRef.current,
+          from,
+          to,
+          promotion: 'q',
+        });
+        setSoloBusy(false);
+        if (!res?.ok) {
+          if (res?.error === 'stale_state' || res?.error === 'game_already_over') {
+            const syncHist = Array.isArray(res.history) ? res.history : history;
+            const syncFen = typeof res.fen === 'string' && res.fen ? res.fen : fen;
+            const syncPly = Number.isInteger(res.ply) ? res.ply : syncHist.length;
+            const syncColor = res.playerColor === 'b' ? 'b' : playerColor;
+            soloPlyRef.current = syncPly;
+            setPlayerColor(syncColor);
+            setFen(syncFen);
+            setHistory(syncHist);
+            setLastMove(res.lastMove || null);
+            if (res.result?.isOver) {
+              finishIfOver(rebuildChessFromHistory(syncHist, syncFen), syncHist, syncColor);
+            } else {
+              setSoloError('Board resynced with server. Make your move.');
+            }
+            return false;
+          }
+          if (res?.error === 'account_banned') {
+            setSoloError('Your account has been suspended.');
+            onSyncWalletRef.current?.();
+            return false;
+          }
+          setSoloError(
+            res?.error === 'illegal_move'
+              ? 'Illegal move.'
+              : res?.error === 'network_error'
+                ? 'Network error. Retry your move.'
+                : 'Move rejected by server.'
+          );
+          return false;
+        }
+        const nextHist = Array.isArray(res.history) ? res.history : history;
+        const nextFen = typeof res.fen === 'string' && res.fen ? res.fen : fen;
+        const nextPly = Number.isInteger(res.ply) ? res.ply : nextHist.length;
+        const resolvedColor = res.playerColor === 'b' ? 'b' : playerColor;
+        soloPlyRef.current = nextPly;
+        setPlayerColor(resolvedColor);
+        setFen(nextFen);
+        setHistory(nextHist);
+        setLastMove(res.lastMove || null);
+        const nextChess = rebuildChessFromHistory(nextHist, nextFen);
+        const over = res.result?.isOver
+          ? finishIfOver(nextChess, nextHist, resolvedColor)
+          : finishIfOver(nextChess, nextHist, resolvedColor);
+        if (!over) playMoveCueFromSan(res.botMove?.san || res.playerMove?.san);
+        return true;
+      }
+
       const next = rebuildChessFromHistory(history, fen);
       const move = next.move({ from, to, promotion: 'q' });
       if (!move) return false;
@@ -465,11 +568,11 @@ export default function ChessGame({
       if (!over) playMoveCueFromSan(move.san);
       return true;
     },
-    [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, fen, history, finishIfOver]
+    [isOnline, onlineRoomCode, onlineBusy, callChessServer, applyOnlineRoom, isServerBot, soloBusy, playerColor, fen, history, finishIfOver]
   );
 
   useEffect(() => {
-    if (phase !== 'PLAYING' || mode !== 'bot' || !isBotTurn) return undefined;
+    if (phase !== 'PLAYING' || mode !== 'bot' || isServerBot || !isBotTurn) return undefined;
     const timer = setTimeout(() => {
       const best = chooseBestChessMove(fen, difficulty, history);
       if (best) {
@@ -478,10 +581,10 @@ export default function ChessGame({
     }, 320);
 
     return () => clearTimeout(timer);
-  }, [phase, mode, isBotTurn, fen, difficulty, history, executeMove]);
+  }, [phase, mode, isServerBot, isBotTurn, fen, difficulty, history, executeMove]);
 
   const handleSquareClick = (sq) => {
-    if (phase !== 'PLAYING' || botThinking || onlineBusy) return;
+    if (phase !== 'PLAYING' || botThinking || onlineBusy || soloBusy) return;
     if (mode === 'bot' && isBotTurn) return;
     if (isOnline && !isMyOnlineTurn) return;
 
@@ -541,6 +644,7 @@ export default function ChessGame({
       reason: `${turn === 'w' ? 'WHITE' : 'BLACK'} RESIGNED \u2014 ${winner === 'w' ? 'WHITE' : 'BLACK'} WINS!`,
     });
     setPhase('OVER');
+    clearSoloBotState();
     if (mode === 'bot') {
       onMatchEnd?.(false);
     }
@@ -1015,9 +1119,9 @@ export default function ChessGame({
                 : `${turn === 'w' ? '\u2654 WHITE' : '\u265A BLACK'}'S TURN`}
       </div>
 
-      {onlineError && (
+      {(onlineError || soloError) && (
         <div style={{ color: '#fecdd3', fontFamily: 'var(--font-pixel)', fontSize: '9px', textAlign: 'center' }}>
-          {onlineError}
+          {onlineError || soloError}
         </div>
       )}
 
@@ -1070,7 +1174,7 @@ export default function ChessGame({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  cursor: phase === 'PLAYING' && (!isBotTurn && (!isOnline || isMyOnlineTurn)) ? 'pointer' : 'default',
+                  cursor: phase === 'PLAYING' && (!isBotTurn && !soloBusy && (!isOnline || isMyOnlineTurn)) ? 'pointer' : 'default',
                   padding: 0,
                   userSelect: 'none',
                   WebkitUserSelect: 'none',
@@ -1168,7 +1272,7 @@ export default function ChessGame({
           className="pixel-tab"
           style={{ touchAction: 'manipulation' }}
           onClick={handleResign}
-          disabled={phase !== 'PLAYING' || onlineBusy}
+          disabled={phase !== 'PLAYING' || onlineBusy || soloBusy}
         >
           {'\u{1F3F3}\uFE0F'} RESIGN
         </button>
@@ -1180,6 +1284,7 @@ export default function ChessGame({
             onClick={() => {
               prevStatusRef.current = null;
               prevPlyRef.current = 0;
+              clearSoloBotState();
               setOnlineRoom(null);
               setPhase('SETUP');
             }}
@@ -1234,6 +1339,7 @@ export default function ChessGame({
           onSecondary={() => {
             prevStatusRef.current = null;
             prevPlyRef.current = 0;
+            clearSoloBotState();
             setOnlineRoom(null);
             setPhase('SETUP');
           }}

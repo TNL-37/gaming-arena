@@ -3,7 +3,12 @@ import {
   MINE_DIFFS,
   WORDLE_LENGTH,
   WORDLE_MAX_ATTEMPTS,
+  chessDifficultyFromMode,
+  chooseBestChessMove,
+  createNewChess,
   deriveDailySeed,
+  getChessStatus,
+  rebuildChessFromHistory,
   generateSudokuState,
   getUtcDateKey,
   isValidSoloGameMode,
@@ -195,8 +200,46 @@ async function buildStartPayload(
       : rawColor === 'random'
         ? (parseInt(seed.slice(0, 2), 16) % 2 === 0 ? 'w' : 'b')
         : 'w';
-    verificationData = { seed, playerColor };
+    const difficulty = chessDifficultyFromMode(mode);
+    const fresh = createNewChess();
+    const history: string[] = [];
+    let lastMove: { from: string; to: string } | null = null;
+    let botMove: Record<string, unknown> | null = null;
+    if (mode !== 'local_pvp' && playerColor === 'b') {
+      const best = chooseBestChessMove(fresh.fen(), difficulty, history);
+      if (best) {
+        const applied = fresh.move({
+          from: best.from,
+          to: best.to,
+          ...(best.promotion ? { promotion: best.promotion } : {}),
+        });
+        history.push(applied.san);
+        lastMove = { from: applied.from, to: applied.to };
+        botMove = {
+          from: applied.from,
+          to: applied.to,
+          san: applied.san,
+          ...(applied.promotion ? { promotion: applied.promotion } : {}),
+        };
+      }
+    }
+    verificationData = {
+      seed,
+      playerColor,
+      difficulty,
+      fen: fresh.fen(),
+      history,
+      ply: history.length,
+      lastMove,
+      result: null,
+    };
     clientPayload.playerColor = playerColor;
+    clientPayload.difficulty = difficulty;
+    clientPayload.fen = fresh.fen();
+    clientPayload.history = history;
+    clientPayload.ply = history.length;
+    clientPayload.lastMove = lastMove;
+    clientPayload.botMove = botMove;
   }
 
   return { ok: true, verificationData, clientPayload };
@@ -436,6 +479,146 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
         return jsonResponse(req, data, data.ok ? 200 : 400);
       }
 
+      if (action === 'chess_move') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        const from = String(body?.from || '').trim().toLowerCase();
+        const to = String(body?.to || '').trim().toLowerCase();
+        const promotion = String(body?.promotion || 'q').trim().toLowerCase();
+        const expectedPly = Number(body?.expectedPly);
+
+        if (
+          !ticketId ||
+          !/^[a-h][1-8]$/.test(from) ||
+          !/^[a-h][1-8]$/.test(to) ||
+          !['q', 'r', 'b', 'n'].includes(promotion) ||
+          !Number.isInteger(expectedPly) ||
+          expectedPly < 0
+        ) {
+          return jsonResponse(req, { ok: false, error: 'invalid_move' }, 400);
+        }
+
+        const { data: ticket, error: tErr } = await admin
+          .from('game_tickets')
+          .select('id, game_id, mode, status, verification_data')
+          .eq('id', ticketId)
+          .eq('user_id', user.id)
+          .maybeSingle();
+
+        if (tErr || !ticket || ticket.status !== 'active') {
+          return jsonResponse(req, { ok: false, error: 'invalid_or_used_ticket' }, 400);
+        }
+        if (String(ticket.game_id) !== 'chess' || String(ticket.mode || '') === 'local_pvp') {
+          return jsonResponse(req, { ok: false, error: 'invalid_mode' }, 400);
+        }
+
+        const vData = (ticket.verification_data || {}) as Record<string, unknown>;
+        const playerColor = vData.playerColor === 'b' ? 'b' : 'w';
+        const difficulty = typeof vData.difficulty === 'string'
+          ? vData.difficulty
+          : chessDifficultyFromMode(String(ticket.mode || 'default'));
+        const serverHistory = Array.isArray(vData.history) ? (vData.history as string[]) : [];
+        const serverPly = typeof vData.ply === 'number' && Number.isInteger(vData.ply)
+          ? vData.ply
+          : serverHistory.length;
+        const serverFen = typeof vData.fen === 'string' ? vData.fen : '';
+
+        if (expectedPly !== serverPly) {
+          return jsonResponse(req, {
+            ok: false,
+            error: 'stale_state',
+            fen: serverFen || rebuildChessFromHistory(serverHistory, '').fen(),
+            history: serverHistory,
+            ply: serverPly,
+            lastMove: vData.lastMove ?? null,
+            result: vData.result ?? null,
+            playerColor,
+          }, 409);
+        }
+
+        const chess = rebuildChessFromHistory(serverHistory, serverFen);
+        const curStatus = getChessStatus(chess);
+        if (curStatus.isOver) {
+          return jsonResponse(req, {
+            ok: false,
+            error: 'game_already_over',
+            fen: chess.fen(),
+            history: serverHistory,
+            ply: serverPly,
+            lastMove: vData.lastMove ?? null,
+            result: curStatus,
+            playerColor,
+          }, 409);
+        }
+        if (chess.turn() !== playerColor) {
+          return jsonResponse(req, { ok: false, error: 'not_your_turn' }, 400);
+        }
+
+        let playerMove;
+        try {
+          playerMove = chess.move({ from, to, promotion });
+        } catch {
+          return jsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
+        }
+        if (!playerMove) {
+          return jsonResponse(req, { ok: false, error: 'illegal_move' }, 400);
+        }
+
+        const nextHistory = [...serverHistory, playerMove.san];
+        let nextLastMove = { from: playerMove.from, to: playerMove.to };
+        let status = getChessStatus(chess);
+        let botMove: Record<string, unknown> | null = null;
+
+        if (!status.isOver) {
+          const best = chooseBestChessMove(chess.fen(), difficulty, nextHistory);
+          if (best) {
+            const applied = chess.move({
+              from: best.from,
+              to: best.to,
+              ...(best.promotion ? { promotion: best.promotion } : {}),
+            });
+            nextHistory.push(applied.san);
+            nextLastMove = { from: applied.from, to: applied.to };
+            botMove = {
+              from: applied.from,
+              to: applied.to,
+              san: applied.san,
+              ...(applied.promotion ? { promotion: applied.promotion } : {}),
+            };
+            status = getChessStatus(chess);
+          }
+        }
+
+        const { data, error } = await admin.rpc('solo_chess_record_move', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_expected_ply: serverPly,
+          p_next_fen: chess.fen(),
+          p_next_history: nextHistory,
+          p_next_last_move: nextLastMove,
+          p_next_result: status.isOver ? status : null,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        if (!data.ok) {
+          return jsonResponse(req, data, data.error === 'stale_state' || data.error === 'game_already_over' ? 409 : 400);
+        }
+        return jsonResponse(req, {
+          ...data,
+          playerMove: {
+            from: playerMove.from,
+            to: playerMove.to,
+            san: playerMove.san,
+            ...(playerMove.promotion ? { promotion: playerMove.promotion } : {}),
+          },
+          botMove,
+        });
+      }
+
       if (action === 'finish') {
         const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
         const claimedWon = Boolean(body?.won);
@@ -462,7 +645,17 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
         let finalWon = false;
         let finalScore: number | null = null;
 
-        if (body?.replay && typeof body.replay === 'object') {
+        if (gameId === 'chess' && mode !== 'local_pvp') {
+          // Bot chess wins settle strictly from server-persisted ticket history
+          const check = verifySoloGameReplay(gameId, mode, vData, {});
+          if (check.verified) {
+            verified = true;
+            finalWon = check.won;
+            finalScore = check.score;
+          } else if (claimedWon) {
+            return jsonResponse(req, { ok: false, error: check.error || 'unverified_win' }, 400);
+          }
+        } else if (body?.replay && typeof body.replay === 'object') {
           const check = verifySoloGameReplay(gameId, mode, vData, body.replay);
           if (check.verified) {
             verified = true;

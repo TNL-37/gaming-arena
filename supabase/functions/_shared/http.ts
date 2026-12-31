@@ -61,6 +61,8 @@ const KNOWN_ERROR_CODES = new Set([
   'already_left',
   'daily_already_completed',
   'daily_date_mismatch',
+  'game_already_over',
+  'stale_state',
   'daily_limit_reached',
   'daily_secret_missing',
   'invalid_word',
