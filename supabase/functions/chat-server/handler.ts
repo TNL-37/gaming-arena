@@ -1,4 +1,4 @@
-import { handleOptions, jsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
+import { handleOptions, jsonResponse, logEvent, mapRpcError, readJsonWithLimit } from '../_shared/http.ts';
 import { containsProfanity, QUICK_CHAT_PRESETS } from '../_shared/profanity.ts';
 
 export interface ChatRpcError {
@@ -111,6 +111,7 @@ async function sendAppealEmail({
         subject,
         html,
       }),
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -156,7 +157,11 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       }
 
       const admin = deps.createAdminClient(supabaseUrl, serviceKey);
-      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const parsedBody = await readJsonWithLimit(req, 16384);
+      if (!parsedBody.ok) {
+        return jsonResponse(req, { ok: false, error: 'payload_too_large' }, 413);
+      }
+      const body = parsedBody.body;
       const action = String(body?.action || '');
 
       if (action === 'send') {

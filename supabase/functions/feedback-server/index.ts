@@ -1,4 +1,4 @@
-import { handleOptions, jsonResponse, logEvent } from '../_shared/http.ts';
+import { handleOptions, jsonResponse, logEvent, readJsonWithLimit } from '../_shared/http.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const ALLOWED_CATEGORIES = new Set(['bug', 'gameplay', 'suggestion', 'account', 'other']);
@@ -35,7 +35,11 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { ok: false, error: 'unauthorized' }, 401);
     }
 
-    const body = await req.json().catch(() => ({}));
+    const parsedBody = await readJsonWithLimit(req, 16384);
+    if (!parsedBody.ok) {
+      return jsonResponse(req, { ok: false, error: 'payload_too_large' }, 413);
+    }
+    const body = parsedBody.body;
     const rawCat = String(body?.category || 'bug').trim().toLowerCase();
     const category = ALLOWED_CATEGORIES.has(rawCat) ? rawCat : 'other';
     const message = String(body?.message || '').trim();
@@ -156,6 +160,7 @@ Deno.serve(async (req) => {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(emailPayload),
+          signal: AbortSignal.timeout(8000),
         });
 
         if (res.ok) {

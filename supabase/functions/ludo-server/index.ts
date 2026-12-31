@@ -1,4 +1,4 @@
-import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError } from '../_shared/http.ts';
+import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError, readJsonWithLimit } from '../_shared/http.ts';
 import { getMovableTokens, applyTokenMove, chooseBestBotToken } from '../_shared/ludoRules.js';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -38,7 +38,11 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceKey);
-    const body = await req.json().catch(() => ({}));
+    const parsedBody = await readJsonWithLimit(req, 16384);
+    if (!parsedBody.ok) {
+      return makeJsonResponse(req, { ok: false, error: 'payload_too_large' }, 413);
+    }
+    const body = parsedBody.body;
     const action = String(body?.action || '');
 
     if (action === 'create') {

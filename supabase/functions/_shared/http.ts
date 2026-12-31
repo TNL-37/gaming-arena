@@ -122,3 +122,25 @@ export function mapRpcError(
 
   return 'request_failed';
 }
+
+export async function readJsonWithLimit(
+  req: Request,
+  maxBytes = 16384
+): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; error: 'payload_too_large' }> {
+  const raw = await req.text().catch(() => '');
+  if (raw.length > maxBytes) {
+    return { ok: false, error: 'payload_too_large' };
+  }
+  if (!raw) return { ok: true, body: {} };
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      ok: true,
+      body: parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {},
+    };
+  } catch {
+    return { ok: true, body: {} };
+  }
+}
