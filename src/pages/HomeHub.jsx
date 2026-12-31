@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { GAMES } from '../data/games';
 import { playSound } from '../soundEngine';
 import FeedbackModal from '../components/modals/FeedbackModal';
+import { GameIcon } from '../components/GameIcon';
 import FriendsModal from '../components/modals/FriendsModal';
 import InstallAppModal from '../components/modals/InstallAppModal';
 import { useSocial } from '../useFriendsAndPresence';
@@ -364,7 +365,7 @@ export default function HomeHub({
               className="game-card"
               style={{ '--card-color': game.color }}
             >
-              <div className="game-icon">{game.icon}</div>
+              <div className="game-icon"><GameIcon icon={game.icon} gameId={game.id} size="lg" /></div>
               <h2 className="game-title">{game.title}</h2>
               <div className="game-meta">
                 {game.players} {'\u2022'} {'\u{1FA99}'} {game.cost}

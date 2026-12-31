@@ -1383,3 +1383,122 @@ html.game-fullscreen-active {
     --doom-ladder-max-h: max(260px, calc(100dvh - 260px));
   }
 }
+
+/* Wordle White-W Badge, Best Attempt Pill & Distribution Bar Graph */
+.wordle-w-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #16a34a;
+  color: #ffffff;
+  border: 2px solid #22c55e;
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  line-height: 1;
+  border-radius: 4px;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.wordle-w-badge-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 24px;
+}
+
+.wordle-w-badge-md {
+  width: 28px;
+  height: 28px;
+  font-size: 15px;
+}
+
+.wordle-w-badge-xs {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  border-width: 1px;
+  margin-right: 4px;
+}
+
+.word-best-pill {
+  border: 2px solid #22c55e;
+  background: #052e16;
+  color: #86efac;
+  padding: 2px 6px;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  white-space: nowrap;
+}
+
+.word-stats-mini {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-pixel);
+  font-size: 7.5px;
+  color: #94a3b8;
+}
+
+.word-stats-mini strong {
+  color: #f8fafc;
+}
+
+.word-dist-card {
+  width: 100%;
+  max-width: 420px;
+  background: #0b1021;
+  border: 2px solid #263566;
+  padding: 8px 10px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.word-dist-title {
+  font-family: var(--font-pixel);
+  font-size: 7.5px;
+  color: #cbd5e1;
+  text-align: center;
+  margin-bottom: 2px;
+  letter-spacing: 0.5px;
+}
+
+.word-dist-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.word-dist-label {
+  width: 16px;
+  text-align: right;
+  font-family: var(--font-pixel);
+  font-size: 8px;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.word-dist-track {
+  flex: 1 1 auto;
+  height: 14px;
+  background: #131b36;
+  border: 1px solid #263566;
+  position: relative;
+}
+
+.word-dist-fill {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 4px;
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  color: #ffffff;
+  transition: width 0.25s ease;
+}

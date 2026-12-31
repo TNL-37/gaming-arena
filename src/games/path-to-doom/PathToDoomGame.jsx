@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import { isGuestStorageMode } from '../../localMatchStorage';
+import { loadWordStats, recordWordStats } from '../wordStats';
 import {
   PATH_DOOM_LENGTH,
   PATH_DOOM_TARGET,
@@ -13,6 +14,7 @@ import {
 } from './pathToDoomEngine';
 
 const DAILY_STREAK_KEY = 'gaming_arena_daily_path_to_doom_v1';
+const PATH_DOOM_STATS_KEY = 'gaming_arena_stats_path_to_doom_v1';
 
 const KB_ROWS = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
@@ -84,6 +86,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [stats, setStats] = useState(() => loadWordStats(PATH_DOOM_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -230,6 +233,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       if (mode === 'DAILY') {
         setDailyMeta(recordDailyWin(dateKeyRef.current || getTodayDateKey()));
       }
+      setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: true, attempts: nextSteps }));
       onMatchEnd?.(true, nextSteps, { steps: nextLadder });
       return;
     }
@@ -239,6 +243,7 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
       setSolutionPath(shortest);
       setPhase('LOST');
       setResultOpen(true);
+      setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: false, attempts: nextSteps }));
       onMatchEnd?.(false, nextSteps, { steps: nextLadder });
     }
   }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, maxAttempts, startWord]);
@@ -476,6 +481,14 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
             <span style={{ color: '#facc15' }}>
               {maxAttempts > 0 ? `STEPS: ${stepsUsed}/${maxAttempts} \u2022 PAR ${minSteps}` : 'GOAL: DOOM'}
             </span>
+            <span className="word-best-pill">
+              BEST: {stats.bestAttempt ? `${stats.bestAttempt} STEPS` : '--'}
+            </span>
+          </div>
+          <div className="word-stats-mini">
+            <span>WIN STREAK: <strong>{stats.streak}</strong></span>
+            <span>BEST STREAK: <strong>{stats.bestStreak}</strong></span>
+            <span>WINS: <strong>{stats.won}/{stats.played}</strong></span>
           </div>
 
           {confirmSwitch && (
@@ -588,6 +601,37 @@ export default function PathToDoomGame({ onMatchEnd, onStartSession, entryCost =
                 })}
               </div>
             ))}
+          </div>
+
+          <div className="word-dist-card" aria-label="Path to Doom steps distribution">
+            <div className="word-dist-title">STEPS VS GAMES WON</div>
+            {[3, 4, 5, 6, 7, 8, 9, 10].map((stepNum) => {
+              const count = Number(stats.distribution?.[String(stepNum)]) || 0;
+              const maxCount = Math.max(
+                1,
+                ...[3, 4, 5, 6, 7, 8, 9, 10].map(
+                  (n) => Number(stats.distribution?.[String(n)]) || 0
+                )
+              );
+              const pct = count > 0 ? Math.max(8, Math.round((count / maxCount) * 100)) : 0;
+              return (
+                <div key={stepNum} className="word-dist-row">
+                  <span className="word-dist-label">{stepNum}</span>
+                  <div className="word-dist-track">
+                    <div
+                      className="word-dist-fill"
+                      style={{
+                        width: `${pct}%`,
+                        background:
+                          phase === 'WON' && stepsUsed === stepNum ? '#22c55e' : '#f97316',
+                      }}
+                    >
+                      {count > 0 ? count : ''}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ResultModal from '../../components/ResultModal';
 import { isGuestStorageMode } from '../../localMatchStorage';
+import { loadWordStats, recordWordStats } from '../wordStats';
 import {
   WORDLE_LENGTH,
   WORDLE_MAX_ATTEMPTS,
@@ -13,6 +14,7 @@ import {
 } from './wordleEngine';
 
 const DAILY_STREAK_KEY = 'gaming_arena_daily_wordle_v1';
+const WORDLE_STATS_KEY = 'gaming_arena_stats_wordle_v1';
 
 const KB_ROWS = [
   ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
@@ -78,6 +80,7 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null); // 'SIMPLE' | 'DAILY' | null
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [stats, setStats] = useState(() => loadWordStats(WORDLE_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -244,12 +247,14 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
         if (mode === 'DAILY') {
           setDailyMeta(recordDailyWin(dateKeyRef.current || getTodayDateKey()));
         }
+        setStats(recordWordStats(WORDLE_STATS_KEY, { won: true, attempts: nextRows.length }));
         onMatchEnd?.(true, nextRows.length, { guesses: nextRows.map((r) => r.guess) });
       } else if (lost) {
         ticketIdRef.current = null;
         setRevealedAnswer(answer);
         setPhase('LOST');
         setResultOpen(true);
+        setStats(recordWordStats(WORDLE_STATS_KEY, { won: false, attempts: nextRows.length }));
         onMatchEnd?.(false, nextRows.length, { guesses: nextRows.map((r) => r.guess) });
       }
     } finally {
@@ -378,6 +383,14 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
             <span style={{ color: '#facc15' }}>
               TRIES: {rows.length}/{WORDLE_MAX_ATTEMPTS}
             </span>
+            <span className="word-best-pill">
+              BEST: {stats.bestAttempt ? `${stats.bestAttempt}/6` : '--'}
+            </span>
+          </div>
+          <div className="word-stats-mini">
+            <span>WIN STREAK: <strong>{stats.streak}</strong></span>
+            <span>BEST STREAK: <strong>{stats.bestStreak}</strong></span>
+            <span>WINS: <strong>{stats.won}/{stats.played}</strong></span>
           </div>
 
           {confirmSwitch && (
@@ -501,6 +514,38 @@ export default function WordleGame({ onMatchEnd, onStartSession, onSoloServerAct
                 })}
               </div>
             ))}
+          </div>
+
+          <div className="word-dist-card" aria-label="Wordle attempts distribution">
+            <div className="word-dist-title">ATTEMPTS VS GAMES WON</div>
+            {Array.from({ length: WORDLE_MAX_ATTEMPTS }).map((_, i) => {
+              const attemptNum = i + 1;
+              const count = Number(stats.distribution?.[String(attemptNum)]) || 0;
+              const maxCount = Math.max(
+                1,
+                ...Array.from({ length: WORDLE_MAX_ATTEMPTS }).map(
+                  (__, j) => Number(stats.distribution?.[String(j + 1)]) || 0
+                )
+              );
+              const pct = count > 0 ? Math.max(8, Math.round((count / maxCount) * 100)) : 0;
+              return (
+                <div key={attemptNum} className="word-dist-row">
+                  <span className="word-dist-label">{attemptNum}</span>
+                  <div className="word-dist-track">
+                    <div
+                      className="word-dist-fill"
+                      style={{
+                        width: `${pct}%`,
+                        background:
+                          phase === 'WON' && rows.length === attemptNum ? '#22c55e' : '#3b82f6',
+                      }}
+                    >
+                      {count > 0 ? count : ''}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

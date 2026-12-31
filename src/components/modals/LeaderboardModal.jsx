@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
 import { GAMES } from '../../data/games';
+import { GameIcon } from '../GameIcon';
 
 const PODIUM_STYLES = {
   1: {
@@ -229,7 +230,7 @@ export default function LeaderboardModal({ currentUserId, isGuest = false, onOpe
               className={`pixel-tab pixel-tab-sm ${tab === g.id ? 'active' : ''}`}
               onClick={() => setTab(g.id)}
             >
-              {g.icon} {g.title}
+              <GameIcon icon={g.icon} gameId={g.id} size="xs" /> {g.title}
             </button>
           ))}
           {onOpenRules && (
