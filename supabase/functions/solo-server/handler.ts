@@ -275,7 +275,11 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
       }
 
       const admin = deps.createAdminClient(supabaseUrl, serviceKey);
-      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+      const rawBody = await req.text().catch(() => '');
+      if (rawBody.length > 131072) {
+        return jsonResponse(req, { ok: false, error: 'payload_too_large' }, 413);
+      }
+      const body = (rawBody ? (() => { try { return JSON.parse(rawBody); } catch { return {}; } })() : {}) as Record<string, unknown>;
       const action = String(body?.action || '');
 
       if (action === 'start') {

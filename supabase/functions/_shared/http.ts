@@ -58,7 +58,13 @@ export function logEvent(
 const KNOWN_ERROR_CODES = new Set([
   'account_banned',
   'already_rolled',
+  'already_left',
+  'daily_already_completed',
+  'daily_date_mismatch',
   'daily_limit_reached',
+  'daily_secret_missing',
+  'invalid_word',
+  'not_bot_turn',
   'illegal_move',
   'insufficient_coins',
   'invalid_action',

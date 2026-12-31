@@ -48,6 +48,14 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceKey);
+    const { data: banRow } = await admin
+      .from('banned_users')
+      .select('user_id')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (banRow) {
+      return jsonResponse(req, { ok: false, error: 'account_banned' }, 403);
+    }
     const now = Date.now();
     const tenMinAgo = new Date(now - 10 * 60 * 1000).toISOString();
     const dayAgo = new Date(now - 24 * 60 * 60 * 1000).toISOString();

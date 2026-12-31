@@ -2,6 +2,16 @@ import { handleOptions, jsonResponse as makeJsonResponse, logEvent, mapRpcError 
 import { getMovableTokens, applyTokenMove, chooseBestBotToken } from '../_shared/ludoRules.js';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+function rollSecureDie(): number {
+  const buf = new Uint32Array(1);
+  // Rejection sampling avoids modulo bias across 1..6
+  const limit = Math.floor(0x100000000 / 6) * 6;
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) return (buf[0] % 6) + 1;
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return handleOptions(req);
 
@@ -137,7 +147,7 @@ Deno.serve(async (req) => {
         return makeJsonResponse(req, { ok: false, error: 'already_rolled' }, 400);
       }
 
-      const dice = Math.floor(Math.random() * 6) + 1;
+      const dice = rollSecureDie();
       const prevSixes = Number(state.consecutiveSixes) || 0;
       const nextRollSeq = (Number(state.lastRollSeq) || 0) + 1;
       const movable = getMovableTokens(current.tokens || [], dice);
@@ -342,7 +352,7 @@ Deno.serve(async (req) => {
       let result: any = null;
 
       if (state.dice === null || state.dice === undefined) {
-        const dice = Math.floor(Math.random() * 6) + 1;
+        const dice = rollSecureDie();
         const movable = getMovableTokens(current.tokens || [], dice);
         nextLastRoll = dice;
         nextLastRollBy = current.username;
