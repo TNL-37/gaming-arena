@@ -1,5 +1,5 @@
 import { isGuestStorageMode } from '../../localMatchStorage';
-import { getPrevUtcDateKey, useUtcDailyCountdown } from '../../dailyTime';
+import { getPrevIstDateKey, useIstDailyCountdown } from '../../dailyTime';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
 import {
@@ -31,7 +31,7 @@ function recordDailyWin(todayKey) {
   const meta = loadDailyMeta();
   if (meta.lastCompleted === todayKey) return meta;
 
-  const yesterdayKey = getPrevUtcDateKey(todayKey);
+  const yesterdayKey = getPrevIstDateKey(todayKey);
 
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
@@ -49,7 +49,7 @@ export default function SudokuGame({
   onSoloServerAction,
   clockOffsetMs = 0,
 }) {
-  const { utcDateKey, countdown } = useUtcDailyCountdown(clockOffsetMs);
+  const { istDateKey, countdown } = useIstDailyCountdown(clockOffsetMs);
   const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
   const [puzzleData, setPuzzleData] = useState(() =>
     onStartSession && onSoloServerAction
@@ -80,11 +80,11 @@ export default function SudokuGame({
     startingRef.current = true;
     try {
       const res = await onStartSession(targetMode.toLowerCase(), {
-        dateKey: targetMode === 'DAILY' ? utcDateKey : undefined,
+        dateKey: targetMode === 'DAILY' ? istDateKey : undefined,
       });
       if (!res?.ok) {
         if (targetMode === 'DAILY' && res?.error === 'daily_already_completed') {
-          const dk = res.dateKey || utcDateKey;
+          const dk = res.dateKey || istDateKey;
           const emptyGrid = Array.from({ length: 9 }, () => Array(9).fill(0));
           setPuzzleData({ puzzle: emptyGrid, solution: null });
           setBoard(emptyGrid.map((row) => [...row]));
@@ -126,7 +126,7 @@ export default function SudokuGame({
           setHintsLeft(Math.max(0, maxH - restoredHintsUsed));
           if (restoredMistakes >= maxM) {
             setLost(true);
-            setDailyDoneDate(res.dateKey || utcDateKey);
+            setDailyDoneDate(res.dateKey || istDateKey);
             hasTicketRef.current = false;
             onMatchEnd?.(false, null, { board: nextBoard });
           } else {
@@ -139,7 +139,7 @@ export default function SudokuGame({
     } finally {
       startingRef.current = false;
     }
-  }, [mode, onStartSession, puzzleData.puzzle, utcDateKey, onMatchEnd]);
+  }, [mode, onStartSession, puzzleData.puzzle, istDateKey, onMatchEnd]);
 
   useEffect(() => {
     if (didInitRef.current || !onStartSession || !onSoloServerAction) return;
@@ -168,12 +168,12 @@ export default function SudokuGame({
 
       const data =
         nextMode === 'DAILY'
-          ? generateDailyPuzzle(utcDateKey)
+          ? generateDailyPuzzle(istDateKey)
           : generatePuzzle(DIFFICULTIES[nextMode]);
       setPuzzleData(data);
       setBoard(data.puzzle.map((r) => [...r]));
     },
-    [mode, onStartSession, onSoloServerAction, ensureServerPuzzle, utcDateKey]
+    [mode, onStartSession, onSoloServerAction, ensureServerPuzzle, istDateKey]
   );
 
   const placeNumber = useCallback(
@@ -231,7 +231,7 @@ export default function SudokuGame({
             setLost(true);
             hasTicketRef.current = false;
             hasMadeMoveRef.current = false;
-            if (mode === 'DAILY') setDailyDoneDate(utcDateKey);
+            if (mode === 'DAILY') setDailyDoneDate(istDateKey);
             onMatchEnd?.(false, null, { board: next });
           }
           return true;
@@ -247,8 +247,8 @@ export default function SudokuGame({
           hasTicketRef.current = false;
           hasMadeMoveRef.current = false;
           if (mode === 'DAILY') {
-            setDailyMeta(recordDailyWin(utcDateKey));
-            setDailyDoneDate(utcDateKey);
+            setDailyMeta(recordDailyWin(istDateKey));
+            setDailyDoneDate(istDateKey);
           }
           onMatchEnd?.(true, null, { board: next });
         }
@@ -286,14 +286,14 @@ export default function SudokuGame({
         hasTicketRef.current = false;
         hasMadeMoveRef.current = false;
         if (mode === 'DAILY') {
-          setDailyMeta(recordDailyWin(utcDateKey));
-          setDailyDoneDate(utcDateKey);
+          setDailyMeta(recordDailyWin(istDateKey));
+          setDailyDoneDate(istDateKey);
         }
         onMatchEnd?.(true, null, { board: next });
       }
       return true;
     },
-    [selected, won, lost, mistakes, puzzleData, board, mode, wrongCells, onStartSession, onSoloServerAction, ensureServerPuzzle, onMatchEnd, utcDateKey]
+    [selected, won, lost, mistakes, puzzleData, board, mode, wrongCells, onStartSession, onSoloServerAction, ensureServerPuzzle, onMatchEnd, istDateKey]
   );
 
   const handleHint = async () => {
@@ -362,10 +362,10 @@ export default function SudokuGame({
         }}
       >
         <span style={{ color: '#a855f7' }}>
-          {mode === 'DAILY' ? `DAILY ${utcDateKey} UTC` : `MODE: ${mode}`}
+          {mode === 'DAILY' ? `DAILY ${istDateKey} IST` : `MODE: ${mode}`}
         </span>
         {mode === 'DAILY' && (
-          <span style={{ color: '#94a3b8' }}>RESETS IN {countdown} UTC</span>
+          <span style={{ color: '#94a3b8' }}>RESETS IN {countdown} IST</span>
         )}
         <span style={{ color: '#facc15' }}>HINTS: {hintsLeft}/{MAX_HINTS}</span>
         <span style={{ color: '#f43f5e' }}>ERR: {mistakes}/{MAX_MISTAKES}</span>
@@ -373,19 +373,19 @@ export default function SudokuGame({
 
       </div>
 
-      {mode === 'DAILY' && (dailyDoneDate === utcDateKey || dailyStatusMsg) && (
+      {mode === 'DAILY' && (dailyDoneDate === istDateKey || dailyStatusMsg) && (
         <div
           role="status"
           style={{
             fontFamily: 'var(--font-pixel)',
             fontSize: '8px',
-            color: dailyDoneDate === utcDateKey ? '#fb7185' : '#4ade80',
+            color: dailyDoneDate === istDateKey ? '#fb7185' : '#4ade80',
             textAlign: 'center',
             padding: '4px 8px',
           }}
         >
-          {dailyDoneDate === utcDateKey
-            ? `DAILY COMPLETED \u2022 RESETS IN ${countdown} UTC`
+          {dailyDoneDate === istDateKey
+            ? `DAILY COMPLETED \u2022 RESETS IN ${countdown} IST`
             : dailyStatusMsg}
         </div>
       )}
@@ -454,7 +454,7 @@ export default function SudokuGame({
           <button
             key={n}
             className="pixel-tab"
-            disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
+            disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === istDateKey)}
             style={{ minWidth: '36px', padding: 'clamp(8px, 2vw, 10px) clamp(10px, 2.6vw, 12px)', touchAction: 'manipulation' }}
             onClick={() => placeNumber(n)}
           >
@@ -463,7 +463,7 @@ export default function SudokuGame({
         ))}
         <button
           className="pixel-tab"
-          disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
+          disabled={won || lost || (mode === 'DAILY' && dailyDoneDate === istDateKey)}
           style={{ touchAction: 'manipulation' }}
           onClick={() => placeNumber(0)}
         >
@@ -471,7 +471,7 @@ export default function SudokuGame({
         </button>
         <button
           className="pixel-tab"
-          disabled={hintsLeft <= 0 || won || lost || (mode === 'DAILY' && dailyDoneDate === utcDateKey)}
+          disabled={hintsLeft <= 0 || won || lost || (mode === 'DAILY' && dailyDoneDate === istDateKey)}
           style={{
             borderColor: hintsLeft > 0 && !won && !lost ? '#facc15' : '#475569',
             color: hintsLeft > 0 && !won && !lost ? '#facc15' : '#64748b',

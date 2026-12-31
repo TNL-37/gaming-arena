@@ -21,9 +21,9 @@ function mapSessionError(code, fallback) {
   if (code === 'guest_private_only') return 'Guests can only play in private online rooms.';
   if (code === 'unverified_win' || code === 'invalid_replay') return 'Match result could not be verified by the server.';
   if (code === 'no_hints_left') return 'No hints remaining for this puzzle.';
-  if (code === 'daily_already_completed') return 'Today\u2019s daily challenge is already completed. Come back after 00:00 UTC!';
+  if (code === 'daily_already_completed') return 'Today\u2019s daily challenge is already completed. Come back after 00:00 IST!';
   if (code === 'daily_secret_missing') return 'Daily challenge server secret is not configured yet.';
-  if (code === 'daily_date_mismatch') return 'Daily date rolled over at midnight UTC. Please try again.';
+  if (code === 'daily_date_mismatch') return 'Daily date rolled over at midnight IST. Please try again.';
   return fallback;
 }
 

@@ -25,7 +25,7 @@ on conflict (id) do nothing;
 
 do $$
 declare
-  v_today text := to_char((now() at time zone 'UTC')::date, 'YYYY-MM-DD');
+  v_today text := to_char((now() at time zone 'Asia/Kolkata')::date, 'YYYY-MM-DD');
   v_w1 jsonb;
   v_w2 jsonb;
   v_ws jsonb;
@@ -158,7 +158,7 @@ begin
   -- Duplicate active daily row blocked by DB unique index
   begin
     insert into public.game_tickets (user_id, game_id, mode, entry_cost, status, daily_date)
-    values ('00000000-0000-0000-0000-00000000b202', 'sudoku', 'daily', 100, 'active', (now() at time zone 'UTC')::date);
+    values ('00000000-0000-0000-0000-00000000b202', 'sudoku', 'daily', 100, 'active', (now() at time zone 'Asia/Kolkata')::date);
   exception when unique_violation then
     v_dup_state := sqlstate;
   end;

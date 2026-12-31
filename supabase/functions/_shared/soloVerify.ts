@@ -513,14 +513,16 @@ export function generateSudokuState(
   };
 }
 
-export function getUtcDateKey(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
+const IST_OFFSET_MS = 330 * 60 * 1000; // UTC+05:30 (no DST)
+
+export function getIstDateKey(now = new Date()): string {
+  return new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export async function deriveDailySeed(
   secret: string,
   gameId: string,
-  utcDateKey: string
+  istDateKey: string
 ): Promise<string> {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -533,14 +535,14 @@ export async function deriveDailySeed(
   const sig = await crypto.subtle.sign(
     'HMAC',
     key,
-    enc.encode(`gaming-arena-daily-v1:${gameId}:${utcDateKey}`)
+    enc.encode(`gaming-arena-daily-v1:${gameId}:${istDateKey}`)
   );
   return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function isValidDailyDateKey(dateKey: string, now = new Date()): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return false;
-  return dateKey === getUtcDateKey(now);
+  return dateKey === getIstDateKey(now);
 }
 
 export function verifySudokuSolution(

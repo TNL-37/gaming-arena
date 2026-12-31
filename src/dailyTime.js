@@ -1,32 +1,36 @@
 import { useEffect, useState } from 'react';
 
-export function getUtcDateKey(input = Date.now()) {
+export const IST_TIMEZONE = 'Asia/Kolkata';
+export const IST_OFFSET_MS = 330 * 60 * 1000; // UTC+05:30 (no DST)
+
+export function getIstDateKey(input = Date.now()) {
   const ms = input instanceof Date ? input.getTime() : Number(input);
-  return new Date(Number.isFinite(ms) ? ms : Date.now()).toISOString().slice(0, 10);
+  const safeMs = Number.isFinite(ms) ? ms : Date.now();
+  return new Date(safeMs + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
-export function getPrevUtcDateKey(dateKey) {
-  const parsed = Date.parse(`${dateKey}T00:00:00Z`);
-  if (!Number.isFinite(parsed)) return getUtcDateKey(Date.now() - 86400000);
-  return new Date(parsed - 86400000).toISOString().slice(0, 10);
+export function getPrevIstDateKey(dateKey) {
+  const parsed = Date.parse(`${dateKey}T00:00:00+05:30`);
+  if (!Number.isFinite(parsed)) return getIstDateKey(Date.now() - 86400000);
+  return getIstDateKey(parsed - 86400000);
 }
 
-export function getMsUntilNextUtcMidnight(nowMs = Date.now()) {
+export function getMsUntilNextIstMidnight(nowMs = Date.now()) {
   const safeMs = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const d = new Date(safeMs);
-  const nextMidnight = Date.UTC(
-    d.getUTCFullYear(),
-    d.getUTCMonth(),
-    d.getUTCDate() + 1,
+  const shifted = new Date(safeMs + IST_OFFSET_MS);
+  const nextShiftedMidnight = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate() + 1,
     0,
     0,
     0,
     0
   );
-  return Math.max(0, nextMidnight - safeMs);
+  return Math.max(0, nextShiftedMidnight - (safeMs + IST_OFFSET_MS));
 }
 
-export function formatUtcCountdown(ms) {
+export function formatIstCountdown(ms) {
   const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
@@ -34,7 +38,7 @@ export function formatUtcCountdown(ms) {
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
-export function useUtcDailyCountdown(clockOffsetMs = 0) {
+export function useIstDailyCountdown(clockOffsetMs = 0) {
   const offset = Number.isFinite(clockOffsetMs) ? clockOffsetMs : 0;
   const [serverNowMs, setServerNowMs] = useState(() => Date.now() + offset);
 
@@ -45,9 +49,9 @@ export function useUtcDailyCountdown(clockOffsetMs = 0) {
     return () => clearInterval(id);
   }, [offset]);
 
-  const utcDateKey = getUtcDateKey(serverNowMs);
-  const msLeft = getMsUntilNextUtcMidnight(serverNowMs);
-  const countdown = formatUtcCountdown(msLeft);
+  const istDateKey = getIstDateKey(serverNowMs);
+  const msLeft = getMsUntilNextIstMidnight(serverNowMs);
+  const countdown = formatIstCountdown(msLeft);
 
-  return { utcDateKey, msLeft, countdown };
+  return { istDateKey, msLeft, countdown };
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
+import { getIstDateKey } from '../dailyTime';
 
 const PAGE_SIZE = 50;
 
@@ -20,8 +21,8 @@ const GAME_LABELS = {
 const METRICS_WINDOWS = [7, 14, 30];
 
 const TIMEZONE_OPTIONS = [
-  'UTC',
   'Asia/Kolkata',
+  'UTC',
   'Asia/Dubai',
   'Asia/Singapore',
   'Europe/London',
@@ -121,7 +122,7 @@ export default function AdminDashboard({
   // Global streak settings form state
   const [streakEnabled, setStreakEnabled] = useState(true);
   const [dailyBonus, setDailyBonus] = useState('0');
-  const [streakTimezone, setStreakTimezone] = useState('UTC');
+  const [streakTimezone, setStreakTimezone] = useState('Asia/Kolkata');
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Room management state
@@ -176,7 +177,7 @@ export default function AdminDashboard({
       if (data.settings) {
         setStreakEnabled(Boolean(data.settings.login_streak_enabled));
         setDailyBonus(String(data.settings.daily_login_bonus ?? 0));
-        setStreakTimezone(data.settings.streak_timezone || 'UTC');
+        setStreakTimezone(data.settings.streak_timezone || 'Asia/Kolkata');
       }
     } catch {
       setError('Network error loading admin dashboard.');
@@ -207,7 +208,7 @@ export default function AdminDashboard({
         if (data.settings) {
           setStreakEnabled(Boolean(data.settings.login_streak_enabled));
           setDailyBonus(String(data.settings.daily_login_bonus ?? 0));
-          setStreakTimezone(data.settings.streak_timezone || 'UTC');
+          setStreakTimezone(data.settings.streak_timezone || 'Asia/Kolkata');
         }
       } catch {
         if (!cancelled) setError('Network error loading admin dashboard.');
@@ -277,7 +278,7 @@ export default function AdminDashboard({
   const handleExportMetricsCsv = () => {
     if (!metrics) return;
     const lines = [];
-    lines.push([`Gaming Arena Usage Metrics (${metrics.days}d, TZ: ${metrics.timezone || 'UTC'})`].map(csvCell).join(','));
+    lines.push([`Gaming Arena Usage Metrics (${metrics.days}d, TZ: ${metrics.timezone || 'Asia/Kolkata'})`].map(csvCell).join(','));
     lines.push('');
     lines.push(['PER-GAME BREAKDOWN'].map(csvCell).join(','));
     lines.push(
@@ -321,7 +322,7 @@ export default function AdminDashboard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gaming-arena-metrics-${metrics.days}d-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `gaming-arena-metrics-${metrics.days}d-${getIstDateKey()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -686,7 +687,7 @@ export default function AdminDashboard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gaming-arena-users-page-${Math.floor(pageOffset / PAGE_SIZE) + 1}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `gaming-arena-users-page-${Math.floor(pageOffset / PAGE_SIZE) + 1}-${getIstDateKey()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

@@ -49,7 +49,7 @@ A full-stack retro arcade web app featuring **10 classic games** (7 single-playe
   - `dots-server` & `ludo-server` — room lifecycle (`create`, `join`, `start`, `leave`, `cancel`, `check_expiry`), server-validated moves, timeouts/disconnect claims
   - `chat-server` — quick-chat/text validation, profanity 3-strike enforcement, and ban recovery appeal email delivery
   - `feedback-server` — player feedback report submission and optional email notification
-- **Database Migrations:** 28 files (`20260101000001` through `20260101000029`; `006` is skipped)
+- **Database Migrations:** 29 files (`20260101000001` through `20260101000030`; `006` is skipped)
 
 ## Setup
 
@@ -64,7 +64,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=<YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY>
 Without these variables configured, the app falls back to local/offline mode for single-player and local games.
 
 ### 2. Apply Database Migrations
-Apply the 28 migration files in order (`20260101000001` through `20260101000029`; there is no `006` file):
+Apply the 29 migration files in order (`20260101000001` through `20260101000030`; there is no `006` file):
 - **CLI (fresh or linked project):** `npx supabase db push --remote --yes` (after `npx supabase link --project-ref <PROJECT_REF>`)
 - **Manual:** Paste and run each SQL file sequentially in **Supabase -> SQL Editor**. Ensure `pg_cron`, Realtime, and Anonymous Sign-Ins (for Guest Mode) are enabled on the project.
 
@@ -103,16 +103,16 @@ npm run build
 ## Data & Privacy
 - **Profiles & game tickets:** RLS restricts `public.profiles` reads to authenticated users reading their own row only (migration `023`). Direct client reads on `public.game_tickets` and direct client `EXECUTE` on `start_game_session`, `finish_game_session`, `solo_start_game_session`, and `solo_finish_game_session` are revoked (`service_role` only, migration `025`).
 - **Guest accounts:** Anonymous Supabase Auth accounts (`is_anonymous = true`, `profiles.is_guest = true`) store no email, display as `Guest`, skip browser `localStorage` persistence, and are excluded from leaderboards, Chess Elo, friends, chat, and `/admin` user/signup counts.
-- **Room chat (`room_messages`):** Stores room code, sender ID/username, message kind (`quick` or `text`), message body (up to 160 chars), and timestamp. RLS restricts reads to room participants. A daily `pg_cron` job (`cleanup-room-messages`, `04:00 UTC`) deletes messages older than **7 days**.
+- **Room chat (`room_messages`):** Stores room code, sender ID/username, message kind (`quick` or `text`), message body (up to 160 chars), and timestamp. RLS restricts reads to room participants. A daily `pg_cron` job (`cleanup-room-messages`, `04:00 IST` / `22:30 UTC`) deletes messages older than **7 days**.
 - **Moderation strikes (`chat_warnings`):** Stores strike count (`0–3`), last violation timestamp, and a reason tag with the room code (`profanity_chat (<ROOM_CODE>)`) — the blocked message text itself is not stored. Strikes reset to `0` when an admin unbans the account.
 - **Ban appeals (`ban_appeals`):** Stores `user_id`, `username`, `user_email`, `banned_reason`, appeal message (10–1000 chars), status, `email_sent`, and timestamp. RLS restricts reads to the user's own appeals. No automated purge job is currently configured for appeals. When Resend secrets are set, appeals (including `user_email` as `reply_to`) are emailed directly to `ADMIN_APPEAL_EMAIL`.
 - **Accounts & feedback:** Google OAuth emails are stored in Supabase Auth and shown only in `/admin`. Feedback reports are stored for admin review and emailed to `FEEDBACK_TO_EMAIL` when Resend secrets are configured.
 
 ## Testing & CI
 GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
-- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 104 files), Vitest with v8 coverage (**88 tests across 15 files — 97.88% statements / 92.23% branches / 98.76% functions / 99.5% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
+- **`verify` (Node 24):** `oxlint` (0 warnings / 0 errors across 104 files), Vitest with v8 coverage (**88 tests across 15 files — 97.88% statements / 92.05% branches / 98.76% functions / 99.5% lines**; thresholds: `90%` stmts/funcs/lines, `80%` branches), Vite build, and Playwright E2E smoke tests (`e2e/app-smoke.spec.js`, `e2e/chess-online.spec.js`). Online Chess E2E runs when the 6 GitHub Secrets (`E2E_SUPABASE_URL`, `E2E_SUPABASE_PUBLISHABLE_KEY`, `E2E_USER1_EMAIL`, `E2E_USER1_PASSWORD`, `E2E_USER2_EMAIL`, `E2E_USER2_PASSWORD`) are set and skips otherwise.
 - **`deno-tests` (Deno v2.x):** `deno test --allow-env --node-modules-dir=none supabase/functions/_shared supabase/functions/chat-server supabase/functions/solo-server supabase/functions/chess-server` (**60 tests** across `http_test.ts`, `ludoRules_test.ts`, `profanity_test.ts`, `chat-server/handler_test.ts`, `chess-server/threefold_test.ts`, `solo-server/phase1_chess_bot_test.ts`, `solo-server/phase1_fairness_test.ts`, `solo-server/phase2_security_test.ts`, `solo-server/solo_test.ts`, `solo-server/solo_verify_win_test.ts`, and `solo-server/word_games_test.ts`).
-- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 18 pgTAP suites (**360 assertions**, `01_schema_rls_test.sql` through `18_phase1_chess_bot_moves_test.sql`).
+- **`db-tests` (Supabase CLI 3.7.0):** Runs `supabase test db` across 19 pgTAP suites (**366 assertions**, `01_schema_rls_test.sql` through `19_ist_timezone_test.sql`).
 
 ## Known Limits & Test Backlog
 - **Skipped migration number:** `20260101000006` is skipped; existing timestamps should be left as-is to stay aligned with Supabase's migration history.

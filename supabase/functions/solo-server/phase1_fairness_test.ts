@@ -195,11 +195,18 @@ function makeInterleavedMock(initialSecret?: string) {
   return { tickets, rpcCalls, post };
 }
 
-Deno.test('Bug 1.2: isValidDailyDateKey only accepts exact server UTC date', () => {
-  const now = new Date('2026-12-31T12:00:00Z');
-  assertEq(isValidDailyDateKey('2026-12-31', now), true, 'exact UTC today');
+Deno.test('Bug 1.2: isValidDailyDateKey only accepts exact server IST date', () => {
+  const now = new Date('2026-12-31T12:00:00Z'); // 17:30 IST
+  assertEq(isValidDailyDateKey('2026-12-31', now), true, 'exact IST today');
   assertEq(isValidDailyDateKey('2026-12-30', now), false, 'yesterday rejected');
   assertEq(isValidDailyDateKey('2027-01-01', now), false, 'tomorrow rejected');
+
+  const justBeforeIstMidnight = new Date('2026-12-31T18:29:59Z'); // 23:59:59 IST
+  const atIstMidnight = new Date('2026-12-31T18:30:00Z'); // 00:00:00 IST next day
+  assertEq(isValidDailyDateKey('2026-12-31', justBeforeIstMidnight), true, '23:59:59 IST stays Dec 31');
+  assertEq(isValidDailyDateKey('2027-01-01', justBeforeIstMidnight), false, '23:59:59 IST not Jan 1');
+  assertEq(isValidDailyDateKey('2027-01-01', atIstMidnight), true, '00:00:00 IST rolls to Jan 1');
+  assertEq(isValidDailyDateKey('2026-12-31', atIstMidnight), false, '00:00:00 IST no longer Dec 31');
 });
 
 Deno.test('Bug 1.2: daily start ignores client dateKey and fails closed without DAILY_SEED_SECRET', async () => {
@@ -367,7 +374,7 @@ Deno.test('Bug 1.1/1.2: daily_date_mismatch retries once and resume payload stri
             ticket_id: 't-roll',
             mode: 'daily',
             date_key: '2027-01-01',
-            server_now: '2027-01-01T00:05:00Z',
+            server_now: '2026-12-31T18:35:00Z',
             coins: 900,
             resume_state: {
               wordLength: 5,
@@ -389,7 +396,7 @@ Deno.test('Bug 1.1/1.2: daily_date_mismatch retries once and resume payload stri
         update: () => ({ eq: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }) }),
       }),
     }),
-    now: () => new Date('2026-12-31T23:59:59Z'),
+    now: () => new Date('2026-12-31T18:29:59Z'),
   });
 
   const post = async (body: Record<string, unknown>) => {
@@ -406,7 +413,7 @@ Deno.test('Bug 1.1/1.2: daily_date_mismatch retries once and resume payload stri
   const r1 = await post({ action: 'start', gameId: 'wordle', mode: 'daily' });
   assertEq(r1.status, 200, 'rollover retry succeeds');
   assertEq(r1.json.dateKey, '2027-01-01', 'rollover returns Postgres dateKey');
-  assertEq(seenDateKeys, ['2026-12-31', '2027-01-01'], 'regenerated seed for Postgres UTC date');
+  assertEq(seenDateKeys, ['2026-12-31', '2027-01-01'], 'regenerated seed for Postgres IST date');
 
   const r2 = await post({ action: 'start', gameId: 'wordle', mode: 'daily' });
   assertEq(r2.status, 200, 'resume status');

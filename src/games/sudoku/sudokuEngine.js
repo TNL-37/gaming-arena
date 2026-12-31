@@ -23,11 +23,12 @@ export function createSeededRng(seedStr) {
   };
 }
 
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
 export function getTodayDateKey(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const ms = date instanceof Date ? date.getTime() : Number(date);
+  const safeMs = Number.isFinite(ms) ? ms : Date.now();
+  return new Date(safeMs + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 export function isValidPlacement(board, r, c, num) {

@@ -10,7 +10,7 @@ import {
   getChessStatus,
   rebuildChessFromHistory,
   generateSudokuState,
-  getUtcDateKey,
+  getIstDateKey,
   isValidSoloGameMode,
   isValidWordleGuess,
   normalizeWordleGuess,
@@ -81,7 +81,7 @@ async function buildStartPayload(
   mode: string,
   meta: Record<string, unknown>,
   seed: string,
-  utcDateKey: string,
+  istDateKey: string,
   dailySecret: string
 ): Promise<
   | { ok: true; verificationData: Record<string, unknown>; clientPayload: Record<string, unknown> }
@@ -114,7 +114,7 @@ async function buildStartPayload(
       if (!dailySecret) {
         return { ok: false, error: 'daily_secret_missing', status: 500 };
       }
-      dateKey = utcDateKey;
+      dateKey = istDateKey;
       effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
     }
     const sud = generateSudokuState(mode, effectiveSeed, dateKey, {
@@ -150,7 +150,7 @@ async function buildStartPayload(
       if (!dailySecret) {
         return { ok: false, error: 'daily_secret_missing', status: 500 };
       }
-      dateKey = utcDateKey;
+      dateKey = istDateKey;
       effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
     }
     const target = pickWordleTarget('simple', effectiveSeed);
@@ -175,7 +175,7 @@ async function buildStartPayload(
       if (!dailySecret) {
         return { ok: false, error: 'daily_secret_missing', status: 500 };
       }
-      dateKey = utcDateKey;
+      dateKey = istDateKey;
       effectiveSeed = await deriveDailySeed(dailySecret, gameId, dateKey);
     }
     const puzzle = pickPathToDoomPuzzle('simple', effectiveSeed);
@@ -338,8 +338,8 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
 
         const nowDate = getNow();
         const seed = makeSeed();
-        let utcDateKey = getUtcDateKey(nowDate);
-        let built = await buildStartPayload(gameId, mode, meta, seed, utcDateKey, dailySecret);
+        let istDateKey = getIstDateKey(nowDate);
+        let built = await buildStartPayload(gameId, mode, meta, seed, istDateKey, dailySecret);
         if (!built.ok) {
           return jsonResponse(req, { ok: false, error: built.error }, built.status);
         }
@@ -351,7 +351,7 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           p_verification_data: built.verificationData,
         });
 
-        // Handle UTC midnight rollover between Edge clock and Postgres clock once
+        // Handle IST midnight rollover between Edge clock and Postgres clock once
         if (
           !error &&
           data &&
@@ -361,8 +361,8 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           typeof data.server_date_key === 'string' &&
           /^\d{4}-\d{2}-\d{2}$/.test(data.server_date_key)
         ) {
-          utcDateKey = data.server_date_key;
-          built = await buildStartPayload(gameId, mode, meta, seed, utcDateKey, dailySecret);
+          istDateKey = data.server_date_key;
+          built = await buildStartPayload(gameId, mode, meta, seed, istDateKey, dailySecret);
           if (!built.ok) {
             return jsonResponse(req, { ok: false, error: built.error }, built.status);
           }
@@ -384,13 +384,13 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
         if (!data.ok) {
           return jsonResponse(req, {
             ...data,
-            ...(mode === 'daily' ? { dateKey: data.date_key ?? utcDateKey, serverNow: data.server_now ?? nowDate.toISOString() } : {}),
+            ...(mode === 'daily' ? { dateKey: data.date_key ?? istDateKey, serverNow: data.server_now ?? nowDate.toISOString() } : {}),
           });
         }
         if (data.resumed) {
           return jsonResponse(req, {
             ...data,
-            ...buildSafeResumePayload(gameId, data, utcDateKey, nowDate.toISOString()),
+            ...buildSafeResumePayload(gameId, data, istDateKey, nowDate.toISOString()),
           });
         }
         return jsonResponse(req, {
