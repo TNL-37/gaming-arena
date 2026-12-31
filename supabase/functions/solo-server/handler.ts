@@ -285,6 +285,11 @@ function buildSafeResumePayload(
     out.goalWord = rs.goalWord || 'doom';
     out.minSteps = Number(rs.minSteps) || 3;
     out.maxAttempts = Number(rs.maxAttempts) || 7;
+    if (Array.isArray(rs.ladder) && rs.ladder.length > 0) {
+      out.ladder = rs.ladder;
+    } else if (typeof rs.startWord === 'string' && rs.startWord) {
+      out.ladder = [rs.startWord];
+    }
   }
 
   return out;
@@ -398,6 +403,74 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
           ...built.clientPayload,
           serverNow: data.server_now ?? nowDate.toISOString(),
         });
+      }
+
+      if (action === 'get_active') {
+        const gameId = String(body?.gameId || '').trim().toLowerCase();
+        if (!['wordle', 'sudoku', 'path-to-doom'].includes(gameId)) {
+          return jsonResponse(req, { ok: false, error: 'invalid_game' }, 400);
+        }
+        const nowDate = getNow();
+        const istDateKey = getIstDateKey(nowDate);
+        const { data, error } = await admin.rpc('solo_get_active_daily', {
+          p_user_id: user.id,
+          p_game_id: gameId,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        if (!data.ok || !data.found) {
+          return jsonResponse(req, data);
+        }
+        if (data.completed) {
+          return jsonResponse(req, {
+            ok: true,
+            found: true,
+            completed: true,
+            status: data.status,
+            dateKey: data.date_key ?? istDateKey,
+            serverNow: data.server_now ?? nowDate.toISOString(),
+          });
+        }
+        return jsonResponse(req, {
+          ok: true,
+          found: true,
+          completed: false,
+          ticket_id: data.ticket_id,
+          mode: data.mode || 'daily',
+          ...buildSafeResumePayload(gameId, data, istDateKey, nowDate.toISOString()),
+        });
+      }
+
+      if (action === 'path_to_doom_step') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        const rawLadder = Array.isArray(body?.ladder) ? body.ladder : null;
+        if (!ticketId || !rawLadder || rawLadder.length < 1 || rawLadder.length > 20) {
+          return jsonResponse(req, { ok: false, error: 'invalid_move' }, 400);
+        }
+        const ladder = rawLadder
+          .map((w) => String(w || '').trim().toLowerCase())
+          .filter((w) => /^[a-z]{4}$/.test(w));
+        if (ladder.length !== rawLadder.length) {
+          return jsonResponse(req, { ok: false, error: 'invalid_move' }, 400);
+        }
+        const { data, error } = await admin.rpc('solo_path_to_doom_step', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_ladder: ladder,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        return jsonResponse(req, data, data.ok ? 200 : 400);
       }
 
       if (action === 'sudoku_hint') {

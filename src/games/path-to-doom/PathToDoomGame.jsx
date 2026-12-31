@@ -75,6 +75,7 @@ function isTypingInExternalControl(target) {
 export default function PathToDoomGame({
   onMatchEnd,
   onStartSession,
+  onSoloServerAction = null,
   clockOffsetMs = 0,
   currentUserId = null,
   entryCost = 100,
@@ -102,6 +103,8 @@ export default function PathToDoomGame({
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
   const dateKeyRef = useRef(istDateKey);
+  const ticketIdRef = useRef(null);
+  const autoResumedRef = useRef(false);
   const shakeTimerRef = useRef(null);
   const ladderEndRef = useRef(null);
 
@@ -127,6 +130,50 @@ export default function PathToDoomGame({
       if (mountedRef.current) setShake(false);
     }, 360);
   }, []);
+
+  useEffect(() => {
+    if (autoResumedRef.current || !onSoloServerAction || !onStartSession) return;
+    autoResumedRef.current = true;
+    let cancelled = false;
+    onSoloServerAction({ action: 'get_active', gameId: 'path-to-doom' }).then((res) => {
+      if (cancelled || !mountedRef.current || !res?.ok || !res.found) return;
+      const dk = res.dateKey || istDateKey;
+      if (res.completed) {
+        setDailyDoneDate(dk);
+        setMode('DAILY');
+        setPhase('READY');
+        setMessage(`DAILY ${dk} DONE \u2022 RESETS IN ${countdown} IST`);
+        return;
+      }
+      if (res.ticket_id && res.startWord) {
+        const startW = normalizeLadderWord(res.startWord);
+        const goalW = normalizeLadderWord(res.goalWord || PATH_DOOM_TARGET);
+        const srvLadder = Array.isArray(res.ladder) && res.ladder.length > 0 && res.ladder[0] === startW
+          ? res.ladder.map((w) => normalizeLadderWord(w))
+          : null;
+        const saved = loadLocalMatch('path-to-doom-daily', currentUserId);
+        const localLadder =
+          saved && saved.dateKey === dk && saved.startWord === startW && Array.isArray(saved.ladder) && saved.ladder[0] === startW
+            ? saved.ladder
+            : [startW];
+        const restored = srvLadder && srvLadder.length >= localLadder.length ? srvLadder : localLadder;
+        ticketIdRef.current = res.ticket_id;
+        dateKeyRef.current = dk;
+        setMode('DAILY');
+        setStartWord(startW);
+        setGoalWord(goalW);
+        setMinSteps(Number(res.minSteps) || 3);
+        setMaxAttempts(Number(res.maxAttempts) || 8);
+        setLadder(restored);
+        setCurrent('');
+        setPhase('PLAYING');
+        setMessage('RESUMED TODAY\u2019S DAILY RUN');
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [onSoloServerAction, onStartSession, istDateKey, countdown, currentUserId]);
 
   const startRound = useCallback(
     async (targetMode = mode) => {
@@ -165,6 +212,7 @@ export default function PathToDoomGame({
             return;
           }
           if (res.ticketId) {
+            ticketIdRef.current = res.ticketId;
             if (!res.startWord) {
               setMessage('SERVER UPDATE REQUIRED FOR PATH TO DOOM');
               return;
@@ -177,8 +225,12 @@ export default function PathToDoomGame({
             };
             dateKeyRef.current = res.dateKey || todayKey;
             if (res.resumed && normalizedMode === 'DAILY') {
+              const srvLadder =
+                Array.isArray(res.ladder) && res.ladder.length > 0 && res.ladder[0] === puzzle.startWord
+                  ? res.ladder.map((w) => normalizeLadderWord(w))
+                  : null;
               const saved = loadLocalMatch('path-to-doom-daily', currentUserId);
-              const restoredLadder =
+              const localLadder =
                 saved &&
                 saved.dateKey === dateKeyRef.current &&
                 saved.startWord === puzzle.startWord &&
@@ -186,6 +238,7 @@ export default function PathToDoomGame({
                 saved.ladder[0] === puzzle.startWord
                   ? saved.ladder
                   : [puzzle.startWord];
+              const restoredLadder = srvLadder && srvLadder.length >= localLadder.length ? srvLadder : localLadder;
               setMode('DAILY');
               setStartWord(puzzle.startWord);
               setGoalWord(puzzle.goalWord);
@@ -308,8 +361,15 @@ export default function PathToDoomGame({
         startWord,
         ladder: nextLadder,
       });
+      if (ticketIdRef.current && onSoloServerAction) {
+        onSoloServerAction({
+          action: 'path_to_doom_step',
+          ticketId: ticketIdRef.current,
+          ladder: nextLadder,
+        }).catch(() => {});
+      }
     }
-  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, maxAttempts, startWord, istDateKey, currentUserId]);
+  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, onSoloServerAction, maxAttempts, startWord, istDateKey, currentUserId]);
 
   const handleKey = useCallback(
     (key) => {

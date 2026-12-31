@@ -93,6 +93,7 @@ export default function WordleGame({
   const ticketIdRef = useRef(null);
   const localTargetRef = useRef(null);
   const dateKeyRef = useRef(istDateKey);
+  const autoResumedRef = useRef(false);
   const shakeTimerRef = useRef(null);
 
   useEffect(() => {
@@ -113,6 +114,52 @@ export default function WordleGame({
   }, []);
 
   const keyStates = useMemo(() => buildWordleKeyboardStates(rows), [rows]);
+
+  useEffect(() => {
+    if (autoResumedRef.current || !onSoloServerAction || !onStartSession) return;
+    autoResumedRef.current = true;
+    let cancelled = false;
+    onSoloServerAction({ action: 'get_active', gameId: 'wordle' }).then((res) => {
+      if (cancelled || !mountedRef.current || !res?.ok || !res.found) return;
+      const dk = res.dateKey || istDateKey;
+      if (res.completed) {
+        setDailyDoneDate(dk);
+        setMode('DAILY');
+        setPhase('READY');
+        setMessage(`DAILY ${dk} DONE \u2022 RESETS IN ${countdown} IST`);
+        return;
+      }
+      if (res.ticket_id) {
+        ticketIdRef.current = res.ticket_id;
+        dateKeyRef.current = dk;
+        const resumedRows = Array.isArray(res.guesses) ? res.guesses : [];
+        setMode('DAILY');
+        setRows(resumedRows);
+        setCurrent('');
+        setRevealedAnswer('');
+        if (res.finished) {
+          setDailyDoneDate(dk);
+          if (res.won) {
+            ticketIdRef.current = null;
+            setPhase('WON');
+            setResultOpen(true);
+            setDailyMeta(recordDailyWin(dk));
+          } else {
+            ticketIdRef.current = null;
+            setRevealedAnswer(typeof res.answer === 'string' ? res.answer.toUpperCase() : '');
+            setPhase('LOST');
+            setResultOpen(true);
+          }
+        } else {
+          setPhase('PLAYING');
+          setMessage('RESUMED TODAY\u2019S DAILY ROUND');
+        }
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [onSoloServerAction, onStartSession, istDateKey, countdown]);
 
   const startRound = useCallback(
     async (targetMode = mode) => {

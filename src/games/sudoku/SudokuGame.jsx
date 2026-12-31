@@ -72,6 +72,53 @@ export default function SudokuGame({
   const [wrongCells, setWrongCells] = useState(() => new Set());
   const startingRef = useRef(false);
   const didInitRef = useRef(false);
+  const autoResumedRef = useRef(false);
+
+  useEffect(() => {
+    if (autoResumedRef.current || !onSoloServerAction || !onStartSession) return;
+    autoResumedRef.current = true;
+    let cancelled = false;
+    onSoloServerAction({ action: 'get_active', gameId: 'sudoku' }).then((res) => {
+      if (cancelled || !res?.ok || !res.found) return;
+      const dk = res.dateKey || istDateKey;
+      if (res.completed) {
+        setDailyDoneDate(dk);
+        setDailyStatusMsg(`DAILY ${dk} ALREADY COMPLETED`);
+        return;
+      }
+      if (res.ticket_id && Array.isArray(res.puzzle)) {
+        hasTicketRef.current = true;
+        ticketIdRef.current = res.ticket_id;
+        setMode('DAILY');
+        const nextBoard = res.puzzle.map((row) => [...row]);
+        if (res.filled && typeof res.filled === 'object') {
+          for (const [k, v] of Object.entries(res.filled)) {
+            const parts = k.split('-');
+            const rr = Number(parts[0]);
+            const cc = Number(parts[1]);
+            const num = Number(v);
+            if (
+              Number.isInteger(rr) && Number.isInteger(cc) &&
+              rr >= 0 && rr <= 8 && cc >= 0 && cc <= 8 &&
+              res.puzzle[rr]?.[cc] === 0 &&
+              Number.isInteger(num) && num >= 1 && num <= 9
+            ) {
+              nextBoard[rr][cc] = num;
+            }
+          }
+        }
+        setPuzzleData({ puzzle: res.puzzle, solution: null });
+        setBoard(nextBoard);
+        setWrongCells(new Set());
+        setMistakes(Math.max(0, Number(res.mistakes) || 0));
+        setHintsLeft(Math.max(0, (Number(res.maxHints) || MAX_HINTS) - (Number(res.hintsUsed) || 0)));
+        setDailyStatusMsg('RESUMED TODAY\u2019S DAILY PUZZLE');
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [onSoloServerAction, onStartSession, istDateKey]);
 
   const ensureServerPuzzle = useCallback(async (targetMode = mode) => {
     if (hasTicketRef.current) return { ok: true, puzzle: puzzleData.puzzle, ticketId: ticketIdRef.current };
