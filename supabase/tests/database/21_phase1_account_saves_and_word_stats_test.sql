@@ -17,21 +17,21 @@ select ok(has_function_privilege('service_role', 'public.solo_get_active_session
 select ok(has_function_privilege('service_role', 'public.solo_get_word_stats(uuid, text)', 'EXECUTE'), 'service_role can execute solo_get_word_stats');
 
 insert into auth.users (id, email) values
-  ('00000000-0000-0000-0000-00000000g101', 'pgtap_p14_u1@example.com'),
-  ('00000000-0000-0000-0000-00000000g102', 'pgtap_p14_u2@example.com')
+  ('00000000-0000-0000-0000-00000000f201', 'pgtap_p14_u1@example.com'),
+  ('00000000-0000-0000-0000-00000000f202', 'pgtap_p14_u2@example.com')
 on conflict (id) do nothing;
 
 insert into public.profiles (id, username, is_guest, coins, streak, best_streak, last_refill_at) values
-  ('00000000-0000-0000-0000-00000000g101', 'pgtap_p14_1', false, 1000, 0, 0, now()),
-  ('00000000-0000-0000-0000-00000000g102', 'pgtap_p14_2', false, 1000, 0, 0, now())
+  ('00000000-0000-0000-0000-00000000f201', 'pgtap_p14_1', false, 1000, 0, 0, now()),
+  ('00000000-0000-0000-0000-00000000f202', 'pgtap_p14_2', false, 1000, 0, 0, now())
 on conflict (id) do nothing;
 
 create temp table _p14_res (k text primary key, v jsonb);
 
 do $$
 declare
-  v_u1 uuid := '00000000-0000-0000-0000-00000000g101';
-  v_u2 uuid := '00000000-0000-0000-0000-00000000g102';
+  v_u1 uuid := '00000000-0000-0000-0000-00000000f201';
+  v_u2 uuid := '00000000-0000-0000-0000-00000000f202';
   v_today date := (now() at time zone 'Asia/Kolkata')::date;
   v_daily_id uuid;
   v_simple_id uuid;
