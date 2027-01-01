@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(25);
+select plan(26);
 
 select has_table('public', 'room_messages', 'room_messages table exists');
 select has_table('public', 'chat_warnings', 'chat_warnings table exists');
