@@ -12,10 +12,11 @@ import {
 
 const DAILY_STREAK_KEY = 'gaming_arena_daily_sudoku_v1';
 
-function loadDailyMeta() {
+function loadDailyMeta(userId = null) {
   if (isGuestStorageMode()) return { streak: 0, lastCompleted: null };
   try {
-    const raw = localStorage.getItem(DAILY_STREAK_KEY);
+    const key = userId ? `${DAILY_STREAK_KEY}:${userId}` : DAILY_STREAK_KEY;
+    const raw = localStorage.getItem(key);
     if (!raw) return { streak: 0, lastCompleted: null };
     const parsed = JSON.parse(raw);
     return {
@@ -27,8 +28,8 @@ function loadDailyMeta() {
   }
 }
 
-function recordDailyWin(todayKey) {
-  const meta = loadDailyMeta();
+function recordDailyWin(todayKey, userId = null) {
+  const meta = loadDailyMeta(userId);
   if (meta.lastCompleted === todayKey) return meta;
 
   const yesterdayKey = getPrevIstDateKey(todayKey);
@@ -36,7 +37,8 @@ function recordDailyWin(todayKey) {
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
   try {
-    if (!isGuestStorageMode()) localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
+    const key = userId ? `${DAILY_STREAK_KEY}:${userId}` : DAILY_STREAK_KEY;
+    if (!isGuestStorageMode()) localStorage.setItem(key, JSON.stringify(updated));
   } catch {
     // Ignore storage errors
   }
@@ -69,6 +71,7 @@ export default function SudokuGame({
   onStartSession,
   onSoloServerAction,
   clockOffsetMs = 0,
+  currentUserId = null,
   resumeData = null,
   completedDailyDate = null,
   resumeHandled = false,
@@ -100,8 +103,10 @@ export default function SudokuGame({
       : MAX_HINTS
   );
   const [won, setWon] = useState(false);
-  const [lost, setLost] = useState(false);
-  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const [lost, setLost] = useState(() =>
+    initHasTicket && (Number(initRs.mistakes) || 0) >= (Number(initRs.maxMistakes) || MAX_MISTAKES)
+  );
+  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta(currentUserId));
   const [dailyDoneDate, setDailyDoneDate] = useState(() => completedDailyDate);
   const [dailyStatusMsg, setDailyStatusMsg] = useState(() =>
     initHasTicket
@@ -279,7 +284,10 @@ export default function SudokuGame({
 
       if (!hasTicketRef.current && onStartSession) {
         const started = await ensureServerPuzzle(mode);
-        if (!started?.ok) return false;
+        if (!started?.ok) {
+          setDailyStatusMsg(started?.message || 'COULD NOT START PUZZLE');
+          return false;
+        }
         activePuzzle = started.puzzle || activePuzzle;
         activeTicketId = started.ticketId || null;
         return false;

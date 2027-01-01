@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom';
 import { TROPHY_ROWS } from '../data/games';
 import { playSound } from '../soundEngine';
-import { formatModeBadge } from '../cloudSave';
+import { formatModeBadge, formatProgressHint } from '../cloudSave';
 
 const SnakeGame = lazy(() => import('../games/snake/SnakeGame'));
 const Game2048 = lazy(() => import('../games/game2048/Game2048'));
@@ -60,6 +60,7 @@ export default function GameShell({
     dismissedPrompt: false,
     abandoning: false,
     abandonError: '',
+    loadError: '',
   });
   const [sessionNonce, setSessionNonce] = useState(0);
 
@@ -88,50 +89,33 @@ export default function GameShell({
     sessionState.key === sessionCheckKey ? sessionState.selectedResume : null;
   const dismissedPrompt =
     sessionState.key === sessionCheckKey ? sessionState.dismissedPrompt : false;
+  const sessionLoadError =
+    sessionsLoaded && sessionState.key === sessionCheckKey ? (sessionState.loadError || '') : '';
 
   useEffect(() => {
     if (!shouldCheckSessions || !sessionCheckKey || sessionState.key === sessionCheckKey) {
       return undefined;
     }
     let cancelled = false;
-    Promise.resolve(
-      onSoloServerAction({ action: 'get_active_sessions', gameId: game.id })
-    )
-      .then((res) => {
-        if (cancelled || !mountedRef.current) return;
-        const daily = res?.ok && res.daily ? res.daily : null;
-        const nonDaily = res?.ok && res.nonDaily ? res.nonDaily : null;
-        const dailyActive = Boolean(daily?.found && !daily?.completed && daily?.ticketId);
-        const nonDailyActive = Boolean(nonDaily?.found && nonDaily?.ticketId);
-        let autoSelected = null;
-        if (dailyActive && !nonDailyActive) {
-          autoSelected = {
-            kind: 'daily',
-            ticketId: daily.ticketId,
-            mode: 'daily',
-            dateKey: daily.dateKey || res?.dateKey || null,
-            resumeState: daily,
-            clientState: daily.clientState || null,
-          };
-          pendingTicketRef.current = Promise.resolve({
-            ok: true,
-            ticketId: daily.ticketId,
-            mode: 'daily',
-          });
-          hasSettledMatchRef.current = false;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      let res = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await onSoloServerAction({ action: 'get_active_sessions', gameId: game.id });
+        } catch {
+          res = { ok: false, error: 'network_error' };
         }
-        setSessionState({
-          key: sessionCheckKey,
-          daily,
-          nonDaily,
-          selectedResume: autoSelected,
-          dismissedPrompt: false,
-          abandoning: false,
-          abandonError: '',
-        });
-      })
-      .catch(() => {
         if (cancelled || !mountedRef.current) return;
+        if (res?.ok || res?.error === 'account_banned' || res?.error === 'invalid_game') break;
+        if (attempt === 0) {
+          await wait(400);
+          if (cancelled || !mountedRef.current) return;
+        }
+      }
+      if (!res?.ok) {
+        const errCode = String(res?.error || 'network_error');
+        console.warn('[GameShell] get_active_sessions failed', game.id, errCode);
         setSessionState({
           key: sessionCheckKey,
           daily: null,
@@ -140,8 +124,42 @@ export default function GameShell({
           dismissedPrompt: false,
           abandoning: false,
           abandonError: '',
+          loadError: errCode,
         });
+        return;
+      }
+      const daily = res.daily || null;
+      const nonDaily = res.nonDaily || null;
+      const dailyActive = Boolean(daily?.found && !daily?.completed && daily?.ticketId);
+      const nonDailyActive = Boolean(nonDaily?.found && nonDaily?.ticketId);
+      let autoSelected = null;
+      if (dailyActive && !nonDailyActive) {
+        autoSelected = {
+          kind: 'daily',
+          ticketId: daily.ticketId,
+          mode: 'daily',
+          dateKey: daily.dateKey || res?.dateKey || null,
+          resumeState: daily,
+          clientState: daily.clientState || null,
+        };
+        pendingTicketRef.current = Promise.resolve({
+          ok: true,
+          ticketId: daily.ticketId,
+          mode: 'daily',
+        });
+        hasSettledMatchRef.current = false;
+      }
+      setSessionState({
+        key: sessionCheckKey,
+        daily,
+        nonDaily,
+        selectedResume: autoSelected,
+        dismissedPrompt: false,
+        abandoning: false,
+        abandonError: '',
+        loadError: '',
       });
+    })();
     return () => {
       cancelled = true;
     };
@@ -566,7 +584,7 @@ export default function GameShell({
     isGuest,
     resumeData: selectedResume,
     completedDailyDate,
-    resumeHandled: shouldCheckSessions,
+    resumeHandled: shouldCheckSessions && !sessionLoadError,
   };
 
   const onlineProps = {
@@ -765,6 +783,14 @@ export default function GameShell({
 
   const waitingForRoomCheck = isCloudMode && game.mode === 'multi' && !activeRoomsLoaded;
   const waitingForSessionCheck = shouldCheckSessions && !sessionsLoaded && !activeRoom;
+  const showSessionError =
+    shouldCheckSessions &&
+    sessionsLoaded &&
+    !activeRoom &&
+    !selectedResume &&
+    !dismissedPrompt &&
+    Boolean(sessionLoadError);
+  const progressHint = formatProgressHint(game.id, activeNonDaily);
   const showResumePrompt =
     sessionsLoaded &&
     !activeRoom &&
@@ -872,6 +898,56 @@ export default function GameShell({
             ? renderTicketErrorCard()
             : waitingForRoomCheck || waitingForSessionCheck
               ? renderLoadingCard('CHECKING SAVED GAME...')
+              : showSessionError
+                ? (
+                    <div className="lock-card" style={{ borderColor: '#f59e0b' }}>
+                      <div style={{ fontSize: '42px', marginBottom: '10px' }}>{game.icon}</div>
+                      <h2
+                        style={{
+                          fontFamily: 'var(--font-pixel)',
+                          fontSize: 'clamp(12px, 2.8vw, 15px)',
+                          lineHeight: 1.4,
+                          color: '#f59e0b',
+                          marginBottom: '10px',
+                        }}
+                      >
+                        COULD NOT CHECK SAVED GAME
+                      </h2>
+                      <p
+                        style={{
+                          color: '#cbd5e1',
+                          fontSize: 'clamp(16px, 3.4vw, 18px)',
+                          lineHeight: 1.4,
+                          marginBottom: '18px',
+                        }}
+                      >
+                        Saved-game lookup failed ({sessionLoadError.replace(/_/g, ' ')}). Retry to avoid missing an unfinished round.
+                      </p>
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button
+                          type="button"
+                          className="pixel-btn"
+                          style={{ '--card-color': '#facc15', padding: '12px 18px' }}
+                          onClick={() => setSessionNonce((n) => n + 1)}
+                        >
+                          RETRY CHECK
+                        </button>
+                        <button
+                          type="button"
+                          className="pixel-tab"
+                          style={{ borderColor: '#94a3b8', color: '#e2e8f0' }}
+                          onClick={() =>
+                            setSessionState((prev) => ({
+                              ...prev,
+                              dismissedPrompt: true,
+                            }))
+                          }
+                        >
+                          PLAY ANYWAY
+                        </button>
+                      </div>
+                    </div>
+                  )
               : showResumePrompt
                 ? (
                     <div className="lock-card" style={{ borderColor: game.color }}>
@@ -896,8 +972,8 @@ export default function GameShell({
                         }}
                       >
                         {hasActiveDaily
-                          ? `Today\u2019s DAILY challenge is in progress (continue only), and you also have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game.`
-                          : `You have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game saved on your account.`}
+                          ? `Today\u2019s DAILY challenge is in progress (continue only), and you also have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game${progressHint ? ` (${progressHint})` : ''}.`
+                          : `You have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game${progressHint ? ` (${progressHint})` : ''} saved on your account.`}
                       </p>
                       {sessionState.abandonError && (
                         <p style={{ color: '#fda4af', fontSize: '15px', marginBottom: '12px' }}>

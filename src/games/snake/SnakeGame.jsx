@@ -146,7 +146,7 @@ export default function SnakeGame({ onMatchEnd, onStartSession, onSoloServerActi
     const saver = createCloudStateSaver(
       isGuest ? null : onSoloServerAction,
       () => ticketIdRef.current,
-      { debounceMs: 1200 }
+      { debounceMs: 500 }
     );
     saverRef.current = saver;
     const onVis = () => {
@@ -273,6 +273,7 @@ export default function SnakeGame({ onMatchEnd, onStartSession, onSoloServerActi
       else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') changeDirection(-1, 0);
       else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') changeDirection(1, 0);
       else if (e.key === ' ') {
+        if (statusRef.current === 'PLAYING') saverRef.current?.flush();
         setStatus((prev) =>
           prev === 'PLAYING' ? 'PAUSED' : prev === 'PAUSED' ? 'PLAYING' : prev
         );
@@ -528,7 +529,7 @@ export default function SnakeGame({ onMatchEnd, onStartSession, onSoloServerActi
             type="button"
             className="pixel-tab"
             style={{ touchAction: 'manipulation' }}
-            onClick={() => setStatus('PAUSED')}
+            onClick={() => { saverRef.current?.flush(); setStatus('PAUSED'); }}
           >
             PAUSE
           </button>

@@ -493,7 +493,7 @@ export default function LudoGame({
     const saver = createCloudStateSaver(
       isGuest ? null : onSoloServerAction,
       () => ticketIdRef.current,
-      { debounceMs: 350 }
+      { debounceMs: 250 }
     );
     saverRef.current = saver;
     const onVis = () => {

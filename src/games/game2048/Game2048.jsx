@@ -75,7 +75,7 @@ export default function Game2048({ onMatchEnd, onStartSession, onSoloServerActio
     const saver = createCloudStateSaver(
       isGuest ? null : onSoloServerAction,
       () => ticketIdRef.current,
-      { debounceMs: 400 }
+      { debounceMs: 250 }
     );
     saverRef.current = saver;
     const onVis = () => {

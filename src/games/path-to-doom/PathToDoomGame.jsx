@@ -7,7 +7,7 @@ import {
   clearLocalMatch,
 } from '../../localMatchStorage';
 import { getPrevIstDateKey, useIstDailyCountdown } from '../../dailyTime';
-import { loadWordStats, recordWordStats } from '../wordStats';
+import { getScopedStorageKey, loadWordStats, recordWordStats, saveWordStats } from '../wordStats';
 import {
   PATH_DOOM_LENGTH,
   PATH_DOOM_TARGET,
@@ -34,10 +34,10 @@ const ERR_LABELS = {
   already_used: 'WORD ALREADY USED',
 };
 
-function loadDailyMeta() {
+function loadDailyMeta(userId = null) {
   if (isGuestStorageMode()) return { streak: 0, lastCompleted: null };
   try {
-    const raw = localStorage.getItem(DAILY_STREAK_KEY);
+    const raw = localStorage.getItem(getScopedStorageKey(DAILY_STREAK_KEY, userId));
     if (!raw) return { streak: 0, lastCompleted: null };
     const parsed = JSON.parse(raw);
     return {
@@ -49,19 +49,28 @@ function loadDailyMeta() {
   }
 }
 
-function recordDailyWin(todayKey) {
-  const meta = loadDailyMeta();
+function saveDailyMeta(userId, meta) {
+  if (isGuestStorageMode() || !meta || typeof meta !== 'object') return;
+  try {
+    localStorage.setItem(
+      getScopedStorageKey(DAILY_STREAK_KEY, userId),
+      JSON.stringify({
+        streak: Math.max(0, Number(meta.streak) || 0),
+        lastCompleted: typeof meta.lastCompleted === 'string' ? meta.lastCompleted : null,
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function recordDailyWin(todayKey, userId = null) {
+  const meta = loadDailyMeta(userId);
   if (meta.lastCompleted === todayKey) return meta;
   const yesterdayKey = getPrevIstDateKey(todayKey);
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
-  try {
-    if (!isGuestStorageMode()) {
-      localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
-    }
-  } catch {
-    // Ignore storage errors
-  }
+  saveDailyMeta(userId, updated);
   return updated;
 }
 
@@ -119,9 +128,11 @@ export default function PathToDoomGame({
   const [solutionPath, setSolutionPath] = useState(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null);
-  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const statsKey = getScopedStorageKey(PATH_DOOM_STATS_KEY, currentUserId);
+  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta(currentUserId));
   const [dailyDoneDate, setDailyDoneDate] = useState(() => completedDailyDate);
-  const [stats, setStats] = useState(() => loadWordStats(PATH_DOOM_STATS_KEY));
+  const [stats, setStats] = useState(() => loadWordStats(statsKey));
+  const [statsSyncError, setStatsSyncError] = useState(false);
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -131,14 +142,36 @@ export default function PathToDoomGame({
 
   const refreshAccountStats = useCallback(() => {
     if (!onSoloServerAction || isGuest) return;
-    Promise.resolve(onSoloServerAction({ action: 'get_word_stats', gameId: 'path-to-doom' }))
-      .then((res) => {
-        if (!mountedRef.current || !res?.ok) return;
-        if (res.stats && typeof res.stats === 'object') setStats(res.stats);
-        if (res.dailyMeta && typeof res.dailyMeta === 'object') setDailyMeta(res.dailyMeta);
-      })
-      .catch(() => {});
-  }, [onSoloServerAction, isGuest]);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      let res = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await onSoloServerAction({ action: 'get_word_stats', gameId: 'path-to-doom' });
+        } catch {
+          res = { ok: false };
+        }
+        if (!mountedRef.current) return;
+        if (res?.ok) break;
+        if (attempt === 0) {
+          await wait(600);
+          if (!mountedRef.current) return;
+        }
+      }
+      if (!res?.ok) {
+        setStatsSyncError(true);
+        return;
+      }
+      setStatsSyncError(false);
+      if (res.stats && typeof res.stats === 'object') {
+        setStats(saveWordStats(statsKey, res.stats));
+      }
+      if (res.dailyMeta && typeof res.dailyMeta === 'object') {
+        saveDailyMeta(currentUserId, res.dailyMeta);
+        setDailyMeta(res.dailyMeta);
+      }
+    })();
+  }, [onSoloServerAction, isGuest, statsKey, currentUserId]);
 
   useEffect(() => {
     refreshAccountStats();
@@ -370,11 +403,11 @@ export default function PathToDoomGame({
       setResultOpen(true);
       if (mode === 'DAILY') {
         const dk = dateKeyRef.current || istDateKey;
-        setDailyMeta(recordDailyWin(dk));
+        setDailyMeta(recordDailyWin(dk, currentUserId));
         setDailyDoneDate(dk);
         clearLocalMatch('path-to-doom-daily', currentUserId);
       }
-      setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: true, attempts: nextSteps }));
+      setStats(recordWordStats(statsKey, { won: true, attempts: nextSteps }));
       Promise.resolve(onMatchEnd?.(true, nextSteps, { steps: nextLadder }))
         .then(() => refreshAccountStats());
       return;
@@ -389,7 +422,7 @@ export default function PathToDoomGame({
         setDailyDoneDate(dateKeyRef.current || istDateKey);
         clearLocalMatch('path-to-doom-daily', currentUserId);
       }
-      setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: false, attempts: nextSteps }));
+      setStats(recordWordStats(statsKey, { won: false, attempts: nextSteps }));
       Promise.resolve(onMatchEnd?.(false, nextSteps, { steps: nextLadder }))
         .then(() => refreshAccountStats());
       return;
@@ -409,7 +442,7 @@ export default function PathToDoomGame({
         ladder: nextLadder,
       }).catch(() => {});
     }
-  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, onSoloServerAction, maxAttempts, startWord, istDateKey, currentUserId, refreshAccountStats]);
+  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, onSoloServerAction, maxAttempts, startWord, istDateKey, currentUserId, refreshAccountStats, statsKey]);
 
   const handleKey = useCallback(
     (key) => {
@@ -779,7 +812,18 @@ export default function PathToDoomGame({
           </div>
 
           <div className="word-dist-card" aria-label="Path to Doom steps distribution">
-            <div className="word-dist-title">STEPS VS GAMES WON</div>
+            <div className="word-dist-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span>STEPS VS GAMES WON</span>
+              {statsSyncError && (
+                <button
+                  type="button"
+                  onClick={refreshAccountStats}
+                  style={{ background: 'none', border: 'none', color: '#f59e0b', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                >
+                  RETRY SYNC
+                </button>
+              )}
+            </div>
             {[3, 4, 5, 6, 7, 8, 9, 10].map((stepNum) => {
               const count = Number(stats.distribution?.[String(stepNum)]) || 0;
               const maxCount = Math.max(

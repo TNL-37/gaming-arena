@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import ResultModal from '../../components/ResultModal';
 import { isGuestStorageMode } from '../../localMatchStorage';
-import { loadWordStats, recordWordStats } from '../wordStats';
+import { getScopedStorageKey, loadWordStats, recordWordStats, saveWordStats } from '../wordStats';
 import { getPrevIstDateKey, useIstDailyCountdown } from '../../dailyTime';
 import {
   WORDLE_LENGTH,
@@ -28,10 +28,10 @@ const STATE_STYLES = {
   absent: { background: '#334155', borderColor: '#475569', color: '#cbd5e1' },
 };
 
-function loadDailyMeta() {
+function loadDailyMeta(userId = null) {
   if (isGuestStorageMode()) return { streak: 0, lastCompleted: null };
   try {
-    const raw = localStorage.getItem(DAILY_STREAK_KEY);
+    const raw = localStorage.getItem(getScopedStorageKey(DAILY_STREAK_KEY, userId));
     if (!raw) return { streak: 0, lastCompleted: null };
     const parsed = JSON.parse(raw);
     return {
@@ -43,19 +43,28 @@ function loadDailyMeta() {
   }
 }
 
-function recordDailyWin(todayKey) {
-  const meta = loadDailyMeta();
+function saveDailyMeta(userId, meta) {
+  if (isGuestStorageMode() || !meta || typeof meta !== 'object') return;
+  try {
+    localStorage.setItem(
+      getScopedStorageKey(DAILY_STREAK_KEY, userId),
+      JSON.stringify({
+        streak: Math.max(0, Number(meta.streak) || 0),
+        lastCompleted: typeof meta.lastCompleted === 'string' ? meta.lastCompleted : null,
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function recordDailyWin(todayKey, userId = null) {
+  const meta = loadDailyMeta(userId);
   if (meta.lastCompleted === todayKey) return meta;
   const yesterdayKey = getPrevIstDateKey(todayKey);
   const nextStreak = meta.lastCompleted === yesterdayKey ? meta.streak + 1 : 1;
   const updated = { streak: nextStreak, lastCompleted: todayKey };
-  try {
-    if (!isGuestStorageMode()) {
-      localStorage.setItem(DAILY_STREAK_KEY, JSON.stringify(updated));
-    }
-  } catch {
-    // Ignore storage errors
-  }
+  saveDailyMeta(userId, updated);
   return updated;
 }
 
@@ -73,6 +82,7 @@ export default function WordleGame({
   clockOffsetMs = 0,
   entryCost = 100,
   isGuest = false,
+  currentUserId = null,
   resumeData = null,
   completedDailyDate = null,
   resumeHandled = false,
@@ -107,11 +117,13 @@ export default function WordleGame({
   );
   const [resultOpen, setResultOpen] = useState(() => initFinished);
   const [confirmSwitch, setConfirmSwitch] = useState(null); // 'SIMPLE' | 'DAILY' | null
-  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
+  const statsKey = getScopedStorageKey(WORDLE_STATS_KEY, currentUserId);
+  const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta(currentUserId));
   const [dailyDoneDate, setDailyDoneDate] = useState(() =>
     initIsDaily && initFinished ? (resumeData.dateKey || istDateKey) : completedDailyDate
   );
-  const [stats, setStats] = useState(() => loadWordStats(WORDLE_STATS_KEY));
+  const [stats, setStats] = useState(() => loadWordStats(statsKey));
+  const [statsSyncError, setStatsSyncError] = useState(false);
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
@@ -123,14 +135,36 @@ export default function WordleGame({
 
   const refreshAccountStats = useCallback(() => {
     if (!onSoloServerAction || isGuest) return;
-    Promise.resolve(onSoloServerAction({ action: 'get_word_stats', gameId: 'wordle' }))
-      .then((res) => {
-        if (!mountedRef.current || !res?.ok) return;
-        if (res.stats && typeof res.stats === 'object') setStats(res.stats);
-        if (res.dailyMeta && typeof res.dailyMeta === 'object') setDailyMeta(res.dailyMeta);
-      })
-      .catch(() => {});
-  }, [onSoloServerAction, isGuest]);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      let res = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          res = await onSoloServerAction({ action: 'get_word_stats', gameId: 'wordle' });
+        } catch {
+          res = { ok: false };
+        }
+        if (!mountedRef.current) return;
+        if (res?.ok) break;
+        if (attempt === 0) {
+          await wait(600);
+          if (!mountedRef.current) return;
+        }
+      }
+      if (!res?.ok) {
+        setStatsSyncError(true);
+        return;
+      }
+      setStatsSyncError(false);
+      if (res.stats && typeof res.stats === 'object') {
+        setStats(saveWordStats(statsKey, res.stats));
+      }
+      if (res.dailyMeta && typeof res.dailyMeta === 'object') {
+        saveDailyMeta(currentUserId, res.dailyMeta);
+        setDailyMeta(res.dailyMeta);
+      }
+    })();
+  }, [onSoloServerAction, isGuest, statsKey, currentUserId]);
 
   useEffect(() => {
     refreshAccountStats();
@@ -183,7 +217,8 @@ export default function WordleGame({
             ticketIdRef.current = null;
             setPhase('WON');
             setResultOpen(true);
-            setDailyMeta(recordDailyWin(dk));
+            setDailyMeta(recordDailyWin(dk, currentUserId));
+            refreshAccountStats();
           } else {
             ticketIdRef.current = null;
             setRevealedAnswer(typeof res.answer === 'string' ? res.answer.toUpperCase() : '');
@@ -199,7 +234,7 @@ export default function WordleGame({
     return () => {
       cancelled = true;
     };
-  }, [onSoloServerAction, onStartSession, istDateKey, countdown]);
+  }, [onSoloServerAction, onStartSession, istDateKey, countdown, currentUserId, refreshAccountStats]);
 
   const startRound = useCallback(
     async (targetMode = mode) => {
@@ -252,7 +287,8 @@ export default function WordleGame({
                   setRevealedAnswer('');
                   setPhase('WON');
                   setResultOpen(true);
-                  setDailyMeta(recordDailyWin(resolvedDate));
+                  setDailyMeta(recordDailyWin(resolvedDate, currentUserId));
+                  refreshAccountStats();
                   onMatchEnd?.(true, resumedRows.length, { guesses: resumedRows.map((r) => r.guess) });
                 } else {
                   ticketIdRef.current = null;
@@ -287,7 +323,7 @@ export default function WordleGame({
         if (mountedRef.current) setBusy(false);
       }
     },
-    [mode, onStartSession, onMatchEnd, istDateKey, countdown]
+    [mode, onStartSession, onMatchEnd, istDateKey, countdown, currentUserId, refreshAccountStats]
   );
 
   const handleSelectModeTab = useCallback(
@@ -376,10 +412,10 @@ export default function WordleGame({
         setResultOpen(true);
         if (mode === 'DAILY') {
           const dk = dateKeyRef.current || istDateKey;
-          setDailyMeta(recordDailyWin(dk));
+          setDailyMeta(recordDailyWin(dk, currentUserId));
           setDailyDoneDate(dk);
         }
-        setStats(recordWordStats(WORDLE_STATS_KEY, { won: true, attempts: nextRows.length }));
+        setStats(recordWordStats(statsKey, { won: true, attempts: nextRows.length }));
         Promise.resolve(onMatchEnd?.(true, nextRows.length, { guesses: nextRows.map((r) => r.guess) }))
           .then(() => refreshAccountStats());
       } else if (lost) {
@@ -390,7 +426,7 @@ export default function WordleGame({
         setRevealedAnswer(answer);
         setPhase('LOST');
         setResultOpen(true);
-        setStats(recordWordStats(WORDLE_STATS_KEY, { won: false, attempts: nextRows.length }));
+        setStats(recordWordStats(statsKey, { won: false, attempts: nextRows.length }));
         Promise.resolve(onMatchEnd?.(false, nextRows.length, { guesses: nextRows.map((r) => r.guess) }))
           .then(() => refreshAccountStats());
       }
@@ -398,7 +434,7 @@ export default function WordleGame({
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
     }
-  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd, istDateKey, refreshAccountStats]);
+  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd, istDateKey, refreshAccountStats, currentUserId, statsKey]);
 
   const handleKey = useCallback(
     (key) => {
@@ -544,6 +580,7 @@ export default function WordleGame({
                   style={{ borderColor: '#facc15', color: '#facc15' }}
                   onClick={() => {
                     const target = confirmSwitch;
+                    ticketIdRef.current = null;
                     setConfirmSwitch(null);
                     setMode(target);
                     setPhase('READY');
@@ -666,7 +703,18 @@ export default function WordleGame({
           </div>
 
           <div className="word-dist-card" aria-label="Wordle attempts distribution">
-            <div className="word-dist-title">ATTEMPTS VS GAMES WON</div>
+            <div className="word-dist-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span>ATTEMPTS VS GAMES WON</span>
+              {statsSyncError && (
+                <button
+                  type="button"
+                  onClick={refreshAccountStats}
+                  style={{ background: 'none', border: 'none', color: '#f59e0b', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                >
+                  RETRY SYNC
+                </button>
+              )}
+            </div>
             {Array.from({ length: WORDLE_MAX_ATTEMPTS }).map((_, i) => {
               const attemptNum = i + 1;
               const count = Number(stats.distribution?.[String(attemptNum)]) || 0;

@@ -112,7 +112,7 @@ export default function SolitaireGame({ onMatchEnd, onStartSession, onSoloServer
     const saver = createCloudStateSaver(
       isGuest ? null : onSoloServerAction,
       () => ticketIdRef.current,
-      { debounceMs: 400 }
+      { debounceMs: 250 }
     );
     saverRef.current = saver;
     const onVis = () => {

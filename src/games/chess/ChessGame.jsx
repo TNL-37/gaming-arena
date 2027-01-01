@@ -167,7 +167,7 @@ export default function ChessGame({
     const saver = createCloudStateSaver(
       isGuest ? null : onSoloServerAction,
       () => localTicketIdRef.current,
-      { debounceMs: 350 }
+      { debounceMs: 250 }
     );
     pvpSaverRef.current = saver;
     const onVis = () => {

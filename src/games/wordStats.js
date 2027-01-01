@@ -1,5 +1,34 @@
 import { isGuestStorageMode } from '../localMatchStorage';
 
+export function getScopedStorageKey(baseKey, userId = null) {
+  return userId ? `${baseKey}:${userId}` : baseKey;
+}
+
+export function saveWordStats(storageKey, raw) {
+  const normalized = {
+    played: Math.max(0, Number(raw?.played) || 0),
+    won: Math.max(0, Number(raw?.won) || 0),
+    streak: Math.max(0, Number(raw?.streak) || 0),
+    bestStreak: Math.max(0, Number(raw?.bestStreak) || 0),
+    bestAttempt:
+      Number.isFinite(Number(raw?.bestAttempt)) && Number(raw?.bestAttempt) > 0
+        ? Math.floor(Number(raw.bestAttempt))
+        : null,
+    distribution:
+      raw?.distribution && typeof raw.distribution === 'object' && !Array.isArray(raw.distribution)
+        ? raw.distribution
+        : {},
+  };
+  try {
+    if (!isGuestStorageMode()) {
+      localStorage.setItem(storageKey, JSON.stringify(normalized));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return normalized;
+}
+
 export function loadWordStats(storageKey) {
   const empty = {
     played: 0,
