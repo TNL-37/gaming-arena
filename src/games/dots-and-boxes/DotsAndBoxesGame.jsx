@@ -1,4 +1,4 @@
-import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
+import { makeTrackedRng, createCloudStateSaver } from '../../cloudSave';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
@@ -19,17 +19,30 @@ import {
 export default function DotsAndBoxesGame({
   onMatchEnd,
   onStartSession,
+  onSoloServerAction = null,
   entryCost = 150,
   currentUserId: propUserId = null,
   initialRoom = null,
   onActiveRoomChange,
   onSyncWallet,
   isGuest = false,
+  resumeData = null,
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+  const initCloud =
+    !hasInitialOnline &&
+    resumeData?.ticketId &&
+    resumeData?.clientState?.phase === 'PLAYING' &&
+    Array.isArray(resumeData.clientState.players) &&
+    resumeData.clientState.board
+      ? resumeData.clientState
+      : null;
+  const initSeed = !hasInitialOnline && resumeData?.resumeState?.seed ? resumeData.resumeState.seed : null;
+  const initRngCalls = initCloud ? Math.max(0, Math.floor(Number(initCloud.rngCalls) || 0)) : 0;
   const [initialLocal] = useState(() => {
     if (hasInitialOnline) return null;
+    if (initCloud) return initCloud;
     const saved = loadLocalMatch('dots-and-boxes', propUserId);
     return saved?.phase === 'PLAYING' ? saved : null;
   });
@@ -93,7 +106,40 @@ export default function DotsAndBoxesGame({
   const onActiveRoomChangeRef = useRef(onActiveRoomChange);
   const onSyncWalletRef = useRef(onSyncWallet);
   const botRngRef = useRef(Math.random);
-  const localMoveLogRef = useRef([]);
+  const botRngCallsRef = useRef(initRngCalls);
+  const ticketIdRef = useRef(initCloud ? resumeData.ticketId : null);
+  const saverRef = useRef(null);
+  const localMoveLogRef = useRef(initCloud && Array.isArray(initCloud.moveLog) ? initCloud.moveLog : []);
+  const hydratedRngRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRngRef.current) return;
+    hydratedRngRef.current = true;
+    if (initCloud && initSeed) {
+      botRngRef.current = makeTrackedRng(initSeed, initRngCalls, botRngCallsRef);
+    }
+  }, [initCloud, initSeed, initRngCalls]);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 350 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
 
   useEffect(() => {
     prevStatusRef.current = onlineRoom?.status ?? null;
@@ -110,7 +156,20 @@ export default function DotsAndBoxesGame({
   useEffect(() => {
     if (mode === 'online') return;
     if (phase === 'PLAYING') {
-      saveLocalMatch('dots-and-boxes', currentUserId, { phase, playerCount, sizeIdx, players, board, turnIdx });
+      const snap = {
+        phase,
+        playerCount,
+        sizeIdx,
+        players,
+        board,
+        turnIdx,
+        moveLog: localMoveLogRef.current,
+        rngCalls: botRngCallsRef.current,
+      };
+      saveLocalMatch('dots-and-boxes', currentUserId, snap);
+      if (ticketIdRef.current) {
+        saverRef.current?.schedule(snap);
+      }
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('dots-and-boxes', currentUserId);
     }
@@ -346,6 +405,9 @@ export default function DotsAndBoxesGame({
     const matchMode =
       humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
     let rng = Math.random;
+    saverRef.current?.reset();
+    ticketIdRef.current = null;
+    botRngCallsRef.current = 0;
     if (onStartSession) {
       const res = await onStartSession(matchMode, {
         gridSize,
@@ -353,7 +415,8 @@ export default function DotsAndBoxesGame({
         botMask: active.map((p) => Boolean(p.isBot)),
       });
       if (!res?.ok) return;
-      if (res.seed) rng = createSeededRng(res.seed);
+      ticketIdRef.current = res.ticketId || null;
+      if (res.seed) rng = makeTrackedRng(res.seed, 0, botRngCallsRef);
     }
     botRngRef.current = rng;
     localMoveLogRef.current = [];
@@ -405,6 +468,8 @@ export default function DotsAndBoxesGame({
       setPlayers(result.players);
 
       if (result.isOver) {
+        saverRef.current?.reset();
+        ticketIdRef.current = null;
         setPhase('OVER');
         const maxScore = Math.max(...result.players.map((p) => p.score));
         const winners = result.players.filter((p) => p.score === maxScore);

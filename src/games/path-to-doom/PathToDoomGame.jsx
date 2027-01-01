@@ -79,32 +79,70 @@ export default function PathToDoomGame({
   clockOffsetMs = 0,
   currentUserId = null,
   entryCost = 100,
+  isGuest = false,
+  resumeData = null,
+  completedDailyDate = null,
+  resumeHandled = false,
 }) {
   const { istDateKey, countdown } = useIstDailyCountdown(clockOffsetMs);
-  const [mode, setMode] = useState('SIMPLE'); // SIMPLE | DAILY
-  const [phase, setPhase] = useState('READY'); // READY | PLAYING | WON | LOST
-  const [startWord, setStartWord] = useState('');
-  const [goalWord, setGoalWord] = useState(PATH_DOOM_TARGET);
-  const [minSteps, setMinSteps] = useState(0);
-  const [maxAttempts, setMaxAttempts] = useState(0);
-  const [ladder, setLadder] = useState([]);
+  const initRs = resumeData?.resumeState || null;
+  const initStart = initRs?.startWord ? normalizeLadderWord(initRs.startWord) : '';
+  const initHasTicket = Boolean(resumeData?.ticketId && initStart);
+  const initIsDaily = initHasTicket && resumeData.kind === 'daily';
+  const initLadder =
+    initHasTicket && Array.isArray(initRs.ladder) && initRs.ladder.length > 0 && normalizeLadderWord(initRs.ladder[0]) === initStart
+      ? initRs.ladder.map((w) => normalizeLadderWord(w))
+      : initHasTicket
+        ? [initStart]
+        : [];
+
+  const [mode, setMode] = useState(() => (initIsDaily ? 'DAILY' : 'SIMPLE')); // SIMPLE | DAILY
+  const [phase, setPhase] = useState(() => (initHasTicket ? 'PLAYING' : 'READY')); // READY | PLAYING | WON | LOST
+  const [startWord, setStartWord] = useState(() => initStart);
+  const [goalWord, setGoalWord] = useState(() =>
+    initHasTicket ? normalizeLadderWord(initRs.goalWord || PATH_DOOM_TARGET) : PATH_DOOM_TARGET
+  );
+  const [minSteps, setMinSteps] = useState(() => (initHasTicket ? Number(initRs.minSteps) || 3 : 0));
+  const [maxAttempts, setMaxAttempts] = useState(() => (initHasTicket ? Number(initRs.maxAttempts) || 8 : 0));
+  const [ladder, setLadder] = useState(() => initLadder);
   const [current, setCurrent] = useState('');
   const [activeIdx, setActiveIdx] = useState(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() =>
+    initHasTicket
+      ? initIsDaily
+        ? 'RESUMED TODAY\u2019S DAILY RUN'
+        : 'RESUMED PREVIOUS RUN'
+      : ''
+  );
   const [shake, setShake] = useState(false);
   const [busy, setBusy] = useState(false);
   const [solutionPath, setSolutionPath] = useState(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState(null);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
-  const [dailyDoneDate, setDailyDoneDate] = useState(null);
+  const [dailyDoneDate, setDailyDoneDate] = useState(() => completedDailyDate);
   const [stats, setStats] = useState(() => loadWordStats(PATH_DOOM_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
-  const dateKeyRef = useRef(istDateKey);
-  const ticketIdRef = useRef(null);
-  const autoResumedRef = useRef(false);
+  const dateKeyRef = useRef(resumeData?.dateKey || istDateKey);
+  const ticketIdRef = useRef(initHasTicket ? resumeData.ticketId : null);
+  const autoResumedRef = useRef(Boolean(resumeHandled || initHasTicket));
+
+  const refreshAccountStats = useCallback(() => {
+    if (!onSoloServerAction || isGuest) return;
+    Promise.resolve(onSoloServerAction({ action: 'get_word_stats', gameId: 'path-to-doom' }))
+      .then((res) => {
+        if (!mountedRef.current || !res?.ok) return;
+        if (res.stats && typeof res.stats === 'object') setStats(res.stats);
+        if (res.dailyMeta && typeof res.dailyMeta === 'object') setDailyMeta(res.dailyMeta);
+      })
+      .catch(() => {});
+  }, [onSoloServerAction, isGuest]);
+
+  useEffect(() => {
+    refreshAccountStats();
+  }, [refreshAccountStats]);
   const shakeTimerRef = useRef(null);
   const ladderEndRef = useRef(null);
 
@@ -337,7 +375,8 @@ export default function PathToDoomGame({
         clearLocalMatch('path-to-doom-daily', currentUserId);
       }
       setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: true, attempts: nextSteps }));
-      onMatchEnd?.(true, nextSteps, { steps: nextLadder });
+      Promise.resolve(onMatchEnd?.(true, nextSteps, { steps: nextLadder }))
+        .then(() => refreshAccountStats());
       return;
     }
 
@@ -351,7 +390,8 @@ export default function PathToDoomGame({
         clearLocalMatch('path-to-doom-daily', currentUserId);
       }
       setStats(recordWordStats(PATH_DOOM_STATS_KEY, { won: false, attempts: nextSteps }));
-      onMatchEnd?.(false, nextSteps, { steps: nextLadder });
+      Promise.resolve(onMatchEnd?.(false, nextSteps, { steps: nextLadder }))
+        .then(() => refreshAccountStats());
       return;
     }
 
@@ -361,15 +401,15 @@ export default function PathToDoomGame({
         startWord,
         ladder: nextLadder,
       });
-      if (ticketIdRef.current && onSoloServerAction) {
-        onSoloServerAction({
-          action: 'path_to_doom_step',
-          ticketId: ticketIdRef.current,
-          ladder: nextLadder,
-        }).catch(() => {});
-      }
     }
-  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, onSoloServerAction, maxAttempts, startWord, istDateKey, currentUserId]);
+    if (ticketIdRef.current && onSoloServerAction) {
+      onSoloServerAction({
+        action: 'path_to_doom_step',
+        ticketId: ticketIdRef.current,
+        ladder: nextLadder,
+      }).catch(() => {});
+    }
+  }, [phase, prevWord, current, ladder, triggerShake, goalWord, mode, onMatchEnd, onSoloServerAction, maxAttempts, startWord, istDateKey, currentUserId, refreshAccountStats]);
 
   const handleKey = useCallback(
     (key) => {

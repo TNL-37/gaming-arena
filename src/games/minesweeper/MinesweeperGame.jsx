@@ -1,4 +1,4 @@
-import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
+import { makeTrackedRng, createCloudStateSaver } from '../../cloudSave';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -56,28 +56,101 @@ function formatBestTime(val) {
   return val === null || val === undefined ? '--' : `${String(val).padStart(3, '0')}s`;
 }
 
-export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
-  const [difficulty, setDifficulty] = useState('EASY');
+function buildMinesweeperResumeGrid(diffKey, seed, safeR, safeC, actions) {
+  const cfg = DIFFICULTIES[diffKey] || DIFFICULTIES.EASY;
+  let g = placeMines(cfg.rows, cfg.cols, cfg.mines, safeR, safeC, makeTrackedRng(seed));
+  if (Array.isArray(actions)) {
+    for (const act of actions) {
+      if (!Array.isArray(act) || act.length < 3) continue;
+      const [op, ar, ac] = act;
+      if (!Number.isInteger(ar) || !Number.isInteger(ac)) continue;
+      if (ar < 0 || ar >= cfg.rows || ac < 0 || ac >= cfg.cols) continue;
+      if (op === 'f') {
+        if (!g[ar][ac].isRevealed) {
+          g = g.map((row, ri) =>
+            ri === ar
+              ? row.map((cell, ci) => (ci === ac ? { ...cell, isFlagged: !cell.isFlagged } : cell))
+              : row
+          );
+        }
+      } else if (op === 'r') {
+        if (!g[ar][ac].isRevealed && !g[ar][ac].isFlagged && !g[ar][ac].isMine) {
+          g = floodReveal(g, ar, ac, cfg.rows, cfg.cols);
+        }
+      }
+    }
+  }
+  return g;
+}
+
+export default function MinesweeperGame({ onMatchEnd, onStartSession, onSoloServerAction = null, isGuest = false, resumeData = null }) {
+  const initCs = resumeData?.ticketId ? (resumeData.clientState || null) : null;
+  const initRs = resumeData?.ticketId ? (resumeData.resumeState || null) : null;
+  const rawInitDiff = String(initCs?.difficulty || resumeData?.mode || 'EASY').toUpperCase();
+  const initDiff = DIFFICULTIES[rawInitDiff] ? rawInitDiff : 'EASY';
+  const initSeed = initRs?.seed || null;
+  const initSafeR = Number.isInteger(initRs?.safeR) ? initRs.safeR : (Number.isInteger(initCs?.safeR) ? initCs.safeR : null);
+  const initSafeC = Number.isInteger(initRs?.safeC) ? initRs.safeC : (Number.isInteger(initCs?.safeC) ? initCs.safeC : null);
+  const initActions = Array.isArray(initCs?.actions) ? initCs.actions : [];
+  const initHasSave = Boolean(resumeData?.ticketId && initSeed && initSafeR !== null && initSafeC !== null);
+
+  const [difficulty, setDifficulty] = useState(() => initDiff);
   const { rows, cols, mines, cellPx } = DIFFICULTIES[difficulty];
 
-  const [grid, setGrid] = useState(() => createEmptyGrid(rows, cols));
-  const [firstClick, setFirstClick] = useState(true);
-  const [status, setStatus] = useState('READY'); // READY | PLAYING | WON | LOST
+  const [grid, setGrid] = useState(() =>
+    initHasSave
+      ? buildMinesweeperResumeGrid(initDiff, initSeed, initSafeR, initSafeC, initActions)
+      : createEmptyGrid(DIFFICULTIES[initDiff].rows, DIFFICULTIES[initDiff].cols)
+  );
+  const [firstClick, setFirstClick] = useState(() => !initHasSave);
+  const [status, setStatus] = useState(() => (initHasSave ? 'PLAYING' : 'READY')); // READY | PLAYING | WON | LOST
   const [flagMode, setFlagMode] = useState(false);
-  const [seconds, setSeconds] = useState(0);
+  const [seconds, setSeconds] = useState(() => (initHasSave ? Math.max(0, Math.floor(Number(initCs?.seconds) || 0)) : 0));
   const [bestTimes, setBestTimes] = useState(() => loadBestTimes());
   const [isNewBestTime, setIsNewBestTime] = useState(false);
 
-  const hasTicketRef = useRef(false);
-  const actionLogRef = useRef([]);
+  const hasTicketRef = useRef(initHasSave);
+  const ticketIdRef = useRef(initHasSave ? resumeData.ticketId : null);
+  const safePosRef = useRef(initHasSave ? { r: initSafeR, c: initSafeC } : null);
+  const actionLogRef = useRef(initHasSave ? initActions : []);
+  const secondsRef = useRef(initHasSave ? Math.max(0, Math.floor(Number(initCs?.seconds) || 0)) : 0);
   const startingRef = useRef(false);
+  const saverRef = useRef(null);
   const currentBestTime = bestTimes[difficulty] ?? null;
+
+  useEffect(() => {
+    secondsRef.current = seconds;
+  }, [seconds]);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 350 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
 
   const boardMinWidth = cols * 24 + (cols - 1) * 2 + 16;
 
   const resetGame = useCallback(
     (diffKey = difficulty) => {
+      saverRef.current?.reset();
       hasTicketRef.current = false;
+      ticketIdRef.current = null;
+      safePosRef.current = null;
       actionLogRef.current = [];
       const cfg = DIFFICULTIES[diffKey];
       setDifficulty(diffKey);
@@ -109,6 +182,15 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
       next[r][c].isFlagged = !next[r][c].isFlagged;
       return next;
     });
+    if (ticketIdRef.current && safePosRef.current) {
+      saverRef.current?.schedule({
+        difficulty,
+        safeR: safePosRef.current.r,
+        safeC: safePosRef.current.c,
+        actions: actionLogRef.current,
+        seconds: secondsRef.current,
+      });
+    }
   };
 
   const handleCellClick = async (r, c) => {
@@ -126,7 +208,9 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
         try {
           const res = await onStartSession(difficulty.toLowerCase(), { safeR: r, safeC: c });
           if (!res?.ok) return;
-          if (res.seed) rng = createSeededRng(res.seed);
+          ticketIdRef.current = res.ticketId || null;
+          safePosRef.current = { r, c };
+          if (res.seed) rng = makeTrackedRng(res.seed);
           hasTicketRef.current = true;
         } finally {
           startingRef.current = false;
@@ -147,6 +231,8 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
         row.map((cell) => (cell.isMine ? { ...cell, isRevealed: true } : { ...cell }))
       );
       setGrid(revealed);
+      saverRef.current?.reset();
+      ticketIdRef.current = null;
       setStatus('LOST');
       hasTicketRef.current = false;
       onMatchEnd?.(false, null, { actions: actionLogRef.current });
@@ -166,9 +252,19 @@ export default function MinesweeperGame({ onMatchEnd, onStartSession }) {
       } else {
         setIsNewBestTime(false);
       }
+      saverRef.current?.reset();
+      ticketIdRef.current = null;
       setStatus('WON');
       hasTicketRef.current = false;
       onMatchEnd?.(true, null, { actions: actionLogRef.current });
+    } else if (ticketIdRef.current && safePosRef.current) {
+      saverRef.current?.schedule({
+        difficulty,
+        safeR: safePosRef.current.r,
+        safeC: safePosRef.current.c,
+        actions: actionLogRef.current,
+        seconds: secondsRef.current,
+      });
     }
   };
 

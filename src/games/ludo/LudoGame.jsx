@@ -1,4 +1,4 @@
-import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
+import { makeTrackedRng, createCloudStateSaver } from '../../cloudSave';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { supabase, isSupabaseConfigured } from '../../supabaseClient';
@@ -367,12 +367,14 @@ function DiceFace({ value, rolling, color, onClick, disabled, animKey }) {
 export default function LudoGame({
   onMatchEnd,
   onStartSession,
+  onSoloServerAction = null,
   entryCost = 200,
   currentUserId: propUserId = null,
   isGuest = false,
   initialRoom = null,
   onActiveRoomChange,
   onSyncWallet,
+  resumeData = null,
 }) {
   const hasInitialOnline =
     initialRoom &&
@@ -382,8 +384,19 @@ export default function LudoGame({
       Array.isArray(initialRoom.players) &&
       initialRoom.players.some((p) => p?.id === propUserId && p?.isBot)
     );
+  const initCloud =
+    !hasInitialOnline &&
+    resumeData?.ticketId &&
+    resumeData?.clientState?.phase === 'PLAYING' &&
+    Array.isArray(resumeData.clientState.players) &&
+    resumeData.clientState.players.length >= 2
+      ? resumeData.clientState
+      : null;
+  const initSeed = !hasInitialOnline && resumeData?.resumeState?.seed ? resumeData.resumeState.seed : null;
+  const initRngCalls = initCloud ? Math.max(0, Math.floor(Number(initCloud.rngCalls) || 0)) : 0;
   const [initialLocal] = useState(() => {
     if (hasInitialOnline) return null;
+    if (initCloud) return initCloud;
     const saved = loadLocalMatch('ludo', propUserId);
     return saved?.phase === 'PLAYING' && Array.isArray(saved?.players) && saved.players.length >= 2
       ? saved
@@ -460,9 +473,42 @@ export default function LudoGame({
   const timersRef = useRef([]);
   const diceCycleTimerRef = useRef(null);
   const diceDoneTimerRef = useRef(null);
-  const localConsecutiveSixesRef = useRef(0);
+  const localConsecutiveSixesRef = useRef(initCloud ? Math.max(0, Number(initCloud.consecutiveSixes) || 0) : 0);
   const diceRngRef = useRef(Math.random);
-  const humanChoicesRef = useRef([]);
+  const diceRngCallsRef = useRef(initRngCalls);
+  const ticketIdRef = useRef(initCloud ? resumeData.ticketId : null);
+  const saverRef = useRef(null);
+  const humanChoicesRef = useRef(initCloud && Array.isArray(initCloud.humanChoices) ? initCloud.humanChoices : []);
+  const hydratedRngRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRngRef.current) return;
+    hydratedRngRef.current = true;
+    if (initCloud && initSeed) {
+      diceRngRef.current = makeTrackedRng(initSeed, initRngCalls, diceRngCallsRef);
+    }
+  }, [initCloud, initSeed, initRngCalls]);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 350 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
   const autoMoveFiredKeyRef = useRef(null);
   const [homeBurst, setHomeBurst] = useState(null);
   const homeBurstTimerRef = useRef(null);
@@ -575,7 +621,7 @@ export default function LudoGame({
   useEffect(() => {
     if (mode === 'online') return;
     if (phase === 'PLAYING' && players.length >= 2) {
-      saveLocalMatch('ludo', currentUserId, {
+      const snap = {
         phase,
         playerCount,
         configs,
@@ -584,7 +630,14 @@ export default function LudoGame({
         dice,
         movableTokens,
         eventBanner,
-      });
+        consecutiveSixes: localConsecutiveSixesRef.current,
+        humanChoices: humanChoicesRef.current,
+        rngCalls: diceRngCallsRef.current,
+      };
+      saveLocalMatch('ludo', currentUserId, snap);
+      if (ticketIdRef.current) {
+        saverRef.current?.schedule(snap);
+      }
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('ludo', currentUserId);
     }
@@ -986,13 +1039,17 @@ export default function LudoGame({
     const matchMode =
       humanCount === 1 && botCount >= 1 ? `bot_${playerCount}p` : 'local_pvp';
     let rng = Math.random;
+    saverRef.current?.reset();
+    ticketIdRef.current = null;
+    diceRngCallsRef.current = 0;
     if (onStartSession) {
       const res = await onStartSession(matchMode, {
         playerCount,
         botMask: initialized.map((p) => Boolean(p.isBot)),
       });
       if (!res?.ok) return;
-      if (res.seed) rng = createSeededRng(res.seed);
+      ticketIdRef.current = res.ticketId || null;
+      if (res.seed) rng = makeTrackedRng(res.seed, 0, diceRngCallsRef);
     }
     diceRngRef.current = rng;
     humanChoicesRef.current = [];
@@ -1073,6 +1130,8 @@ export default function LudoGame({
         else setEventBanner('');
 
         if (won) {
+          saverRef.current?.reset();
+          ticketIdRef.current = null;
           if (reachedHome) playSound('capture');
           localConsecutiveSixesRef.current = 0;
           setPhase('OVER');

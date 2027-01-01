@@ -43,36 +43,83 @@ function recordDailyWin(todayKey) {
   return updated;
 }
 
+function applySudokuFilled(puzzle, filled) {
+  const nextBoard = puzzle.map((row) => [...row]);
+  if (filled && typeof filled === 'object') {
+    for (const [k, v] of Object.entries(filled)) {
+      const parts = k.split('-');
+      const rr = Number(parts[0]);
+      const cc = Number(parts[1]);
+      const num = Number(v);
+      if (
+        Number.isInteger(rr) && Number.isInteger(cc) &&
+        rr >= 0 && rr <= 8 && cc >= 0 && cc <= 8 &&
+        puzzle[rr]?.[cc] === 0 &&
+        Number.isInteger(num) && num >= 1 && num <= 9
+      ) {
+        nextBoard[rr][cc] = num;
+      }
+    }
+  }
+  return nextBoard;
+}
+
 export default function SudokuGame({
   onMatchEnd,
   onStartSession,
   onSoloServerAction,
   clockOffsetMs = 0,
+  resumeData = null,
+  completedDailyDate = null,
+  resumeHandled = false,
 }) {
   const { istDateKey, countdown } = useIstDailyCountdown(clockOffsetMs);
-  const [mode, setMode] = useState('EASY'); // EASY | MEDIUM | HARD | DAILY
+  const initRs = resumeData?.resumeState || null;
+  const initHasTicket = Boolean(resumeData?.ticketId && Array.isArray(initRs?.puzzle) && initRs.puzzle.length === 9);
+  const initMode = initHasTicket
+    ? String(resumeData.mode || 'EASY').toUpperCase()
+    : 'EASY';
+  const initValidMode = ['EASY', 'MEDIUM', 'HARD', 'DAILY'].includes(initMode) ? initMode : 'EASY';
+
+  const [mode, setMode] = useState(() => initValidMode); // EASY | MEDIUM | HARD | DAILY
   const [puzzleData, setPuzzleData] = useState(() =>
-    onStartSession && onSoloServerAction
-      ? { puzzle: Array.from({ length: 9 }, () => Array(9).fill(0)), solution: null }
-      : generatePuzzle(DIFFICULTIES.EASY)
+    initHasTicket
+      ? { puzzle: initRs.puzzle, solution: null }
+      : onStartSession && onSoloServerAction
+        ? { puzzle: Array.from({ length: 9 }, () => Array(9).fill(0)), solution: null }
+        : generatePuzzle(DIFFICULTIES.EASY)
   );
-  const [board, setBoard] = useState(() => puzzleData.puzzle.map((r) => [...r]));
+  const [board, setBoard] = useState(() =>
+    initHasTicket ? applySudokuFilled(initRs.puzzle, initRs.filled) : puzzleData.puzzle.map((r) => [...r])
+  );
   const [selected, setSelected] = useState(null);
-  const [mistakes, setMistakes] = useState(0);
-  const [hintsLeft, setHintsLeft] = useState(MAX_HINTS);
+  const [mistakes, setMistakes] = useState(() => (initHasTicket ? Math.max(0, Number(initRs.mistakes) || 0) : 0));
+  const [hintsLeft, setHintsLeft] = useState(() =>
+    initHasTicket
+      ? Math.max(0, (Number(initRs.maxHints) || MAX_HINTS) - (Number(initRs.hintsUsed) || 0))
+      : MAX_HINTS
+  );
   const [won, setWon] = useState(false);
   const [lost, setLost] = useState(false);
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
-  const [dailyDoneDate, setDailyDoneDate] = useState(null);
-  const [dailyStatusMsg, setDailyStatusMsg] = useState('');
+  const [dailyDoneDate, setDailyDoneDate] = useState(() => completedDailyDate);
+  const [dailyStatusMsg, setDailyStatusMsg] = useState(() =>
+    initHasTicket
+      ? initValidMode === 'DAILY'
+        ? 'RESUMED TODAY\u2019S DAILY PUZZLE'
+        : 'RESUMED PREVIOUS PUZZLE'
+      : completedDailyDate
+        ? `DAILY ${completedDailyDate} ALREADY COMPLETED`
+        : ''
+  );
 
-  const hasTicketRef = useRef(false);
-  const hasMadeMoveRef = useRef(false);
-  const ticketIdRef = useRef(null);
+  const hasTicketRef = useRef(initHasTicket);
+  const hasMadeMoveRef = useRef(initHasTicket);
+  const ticketIdRef = useRef(initHasTicket ? resumeData.ticketId : null);
   const [wrongCells, setWrongCells] = useState(() => new Set());
   const startingRef = useRef(false);
-  const didInitRef = useRef(false);
-  const autoResumedRef = useRef(false);
+  const didInitRef = useRef(initHasTicket);
+  const autoResumedRef = useRef(Boolean(resumeHandled || initHasTicket));
 
   useEffect(() => {
     if (autoResumedRef.current || !onSoloServerAction || !onStartSession) return;

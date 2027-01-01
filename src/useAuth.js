@@ -529,6 +529,8 @@ export function useAuth() {
         startWord: data.startWord ?? null,
         goalWord: data.goalWord ?? null,
         minSteps: data.minSteps,
+        ladder: Array.isArray(data.ladder) ? data.ladder : null,
+        clientState: data.clientState ?? data.client_state ?? null,
         serverNow: data.serverNow ?? data.server_now ?? null,
       };
     },

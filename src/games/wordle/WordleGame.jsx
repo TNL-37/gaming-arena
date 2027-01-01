@@ -72,29 +72,69 @@ export default function WordleGame({
   onSoloServerAction,
   clockOffsetMs = 0,
   entryCost = 100,
+  isGuest = false,
+  resumeData = null,
+  completedDailyDate = null,
+  resumeHandled = false,
 }) {
   const { istDateKey, countdown } = useIstDailyCountdown(clockOffsetMs);
-  const [mode, setMode] = useState('SIMPLE'); // SIMPLE | DAILY
-  const [phase, setPhase] = useState('READY'); // READY | PLAYING | WON | LOST
-  const [rows, setRows] = useState([]); // [{ guess, states }]
+  const initState = resumeData?.resumeState || null;
+  const initHasTicket = Boolean(resumeData?.ticketId && initState);
+  const initIsDaily = initHasTicket && resumeData.kind === 'daily';
+  const initRows = initHasTicket && Array.isArray(initState.guesses) ? initState.guesses : [];
+  const initFinished = initHasTicket && Boolean(initState.finished);
+  const initWon = initHasTicket && Boolean(initState.won);
+
+  const [mode, setMode] = useState(() => (initIsDaily ? 'DAILY' : 'SIMPLE')); // SIMPLE | DAILY
+  const [phase, setPhase] = useState(() =>
+    !initHasTicket ? 'READY' : initFinished ? (initWon ? 'WON' : 'LOST') : 'PLAYING'
+  ); // READY | PLAYING | WON | LOST
+  const [rows, setRows] = useState(() => initRows); // [{ guess, states }]
   const [current, setCurrent] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() =>
+    initHasTicket && !initFinished
+      ? initIsDaily
+        ? 'RESUMED TODAY\u2019S DAILY ROUND'
+        : 'RESUMED PREVIOUS ROUND'
+      : ''
+  );
   const [shake, setShake] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [revealedAnswer, setRevealedAnswer] = useState('');
-  const [resultOpen, setResultOpen] = useState(false);
+  const [revealedAnswer, setRevealedAnswer] = useState(() =>
+    initFinished && !initWon && typeof initState.answer === 'string'
+      ? initState.answer.toUpperCase()
+      : ''
+  );
+  const [resultOpen, setResultOpen] = useState(() => initFinished);
   const [confirmSwitch, setConfirmSwitch] = useState(null); // 'SIMPLE' | 'DAILY' | null
   const [dailyMeta, setDailyMeta] = useState(() => loadDailyMeta());
-  const [dailyDoneDate, setDailyDoneDate] = useState(null);
+  const [dailyDoneDate, setDailyDoneDate] = useState(() =>
+    initIsDaily && initFinished ? (resumeData.dateKey || istDateKey) : completedDailyDate
+  );
   const [stats, setStats] = useState(() => loadWordStats(WORDLE_STATS_KEY));
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
-  const ticketIdRef = useRef(null);
+  const ticketIdRef = useRef(initHasTicket && !initFinished ? resumeData.ticketId : null);
   const localTargetRef = useRef(null);
-  const dateKeyRef = useRef(istDateKey);
-  const autoResumedRef = useRef(false);
+  const dateKeyRef = useRef(resumeData?.dateKey || istDateKey);
+  const autoResumedRef = useRef(Boolean(resumeHandled || initHasTicket));
   const shakeTimerRef = useRef(null);
+
+  const refreshAccountStats = useCallback(() => {
+    if (!onSoloServerAction || isGuest) return;
+    Promise.resolve(onSoloServerAction({ action: 'get_word_stats', gameId: 'wordle' }))
+      .then((res) => {
+        if (!mountedRef.current || !res?.ok) return;
+        if (res.stats && typeof res.stats === 'object') setStats(res.stats);
+        if (res.dailyMeta && typeof res.dailyMeta === 'object') setDailyMeta(res.dailyMeta);
+      })
+      .catch(() => {});
+  }, [onSoloServerAction, isGuest]);
+
+  useEffect(() => {
+    refreshAccountStats();
+  }, [refreshAccountStats]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -340,7 +380,8 @@ export default function WordleGame({
           setDailyDoneDate(dk);
         }
         setStats(recordWordStats(WORDLE_STATS_KEY, { won: true, attempts: nextRows.length }));
-        onMatchEnd?.(true, nextRows.length, { guesses: nextRows.map((r) => r.guess) });
+        Promise.resolve(onMatchEnd?.(true, nextRows.length, { guesses: nextRows.map((r) => r.guess) }))
+          .then(() => refreshAccountStats());
       } else if (lost) {
         ticketIdRef.current = null;
         if (mode === 'DAILY') {
@@ -350,13 +391,14 @@ export default function WordleGame({
         setPhase('LOST');
         setResultOpen(true);
         setStats(recordWordStats(WORDLE_STATS_KEY, { won: false, attempts: nextRows.length }));
-        onMatchEnd?.(false, nextRows.length, { guesses: nextRows.map((r) => r.guess) });
+        Promise.resolve(onMatchEnd?.(false, nextRows.length, { guesses: nextRows.map((r) => r.guess) }))
+          .then(() => refreshAccountStats());
       }
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
     }
-  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd, istDateKey]);
+  }, [phase, current, triggerShake, onSoloServerAction, rows, mode, onMatchEnd, istDateKey, refreshAccountStats]);
 
   const handleKey = useCallback(
     (key) => {

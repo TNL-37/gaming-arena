@@ -1,4 +1,5 @@
-import { createSeededRng, encodeDirectionRle } from '../../../supabase/functions/_shared/seededRng.js';
+import { encodeDirectionRle } from '../../../supabase/functions/_shared/seededRng.js';
+import { makeTrackedRng, createCloudStateSaver } from '../../cloudSave';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -77,37 +78,90 @@ function formatBestTime(val) {
   return val === null || val === undefined ? '--' : `${String(val).padStart(3, '0')}s`;
 }
 
-export default function SnakeGame({ onMatchEnd, onStartSession }) {
+export default function SnakeGame({ onMatchEnd, onStartSession, onSoloServerAction = null, isGuest = false, resumeData = null }) {
   const canvasRef = useRef(null);
-  const dirRef = useRef({ x: 1, y: 0 });
-  const nextDirRef = useRef({ x: 1, y: 0 });
+  const initCs = resumeData?.ticketId ? (resumeData.clientState || null) : null;
+  const initHasSave = Boolean(
+    initCs &&
+    initCs.game &&
+    Array.isArray(initCs.game.snake) &&
+    initCs.game.snake.length > 0 &&
+    initCs.game.food
+  );
+  const initMode = initHasSave && SNAKE_MODES[initCs.mode] ? initCs.mode : 'MEDIUM';
+  const initDir = initHasSave && initCs.dir ? initCs.dir : { x: 1, y: 0 };
+  const initNextDir = initHasSave && initCs.nextDir ? initCs.nextDir : initDir;
+  const initSeconds = initHasSave ? Math.max(0, Math.floor(Number(initCs.seconds) || 0)) : 0;
+  const initDirLog = initHasSave && typeof initCs.dirLog === 'string' ? Array.from(initCs.dirLog) : [];
+  const initSeed = resumeData?.resumeState?.seed || null;
+  const initRngCalls = initHasSave ? Math.max(0, Math.floor(Number(initCs.rngCalls) || 0)) : 0;
+
+  const dirRef = useRef(initDir);
+  const nextDirRef = useRef(initNextDir);
   const pointerIdRef = useRef(null);
   const swipeOriginRef = useRef(null);
 
-  const [mode, setMode] = useState('MEDIUM');
-  const [game, setGame] = useState(() => ({
-    snake: INITIAL_SNAKE,
-    food: spawnFood(INITIAL_SNAKE),
-    score: 0,
-  }));
+  const [mode, setMode] = useState(() => initMode);
+  const [game, setGame] = useState(() =>
+    initHasSave
+      ? initCs.game
+      : {
+          snake: INITIAL_SNAKE,
+          food: spawnFood(INITIAL_SNAKE),
+          score: 0,
+        }
+  );
   const [bestScores, setBestScores] = useState(() => loadBestScores());
   const [bestTimes, setBestTimes] = useState(() => loadBestTimes());
-  const [seconds, setSeconds] = useState(0);
+  const [seconds, setSeconds] = useState(() => initSeconds);
   const [isNewBest, setIsNewBest] = useState(false);
   const [isNewBestTime, setIsNewBestTime] = useState(false);
-  const [status, setStatus] = useState('READY'); // READY | PLAYING | PAUSED | OVER
+  const [status, setStatus] = useState(() => (initHasSave ? 'PAUSED' : 'READY')); // READY | PLAYING | PAUSED | OVER
 
   const modeRef = useRef(mode);
   const gameRef = useRef(game);
   const bestScoresRef = useRef(bestScores);
   const bestTimesRef = useRef(bestTimes);
-  const secondsRef = useRef(0);
+  const secondsRef = useRef(initSeconds);
   const isNewBestRef = useRef(false);
   const isNewBestTimeRef = useRef(false);
   const statusRef = useRef(status);
   const rngRef = useRef(Math.random);
-  const dirLogRef = useRef([]);
+  const rngCallsRef = useRef(initRngCalls);
+  const ticketIdRef = useRef(initHasSave ? resumeData.ticketId : null);
+  const dirLogRef = useRef(initDirLog);
   const startingRef = useRef(false);
+  const saverRef = useRef(null);
+  const hydratedRngRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRngRef.current) return;
+    hydratedRngRef.current = true;
+    if (initHasSave && initSeed) {
+      rngRef.current = makeTrackedRng(initSeed, initRngCalls, rngCallsRef);
+    }
+  }, [initHasSave, initSeed, initRngCalls]);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 1200 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
 
   const highScore = bestScores[mode] || 0;
   const currentBestTime = bestTimes[mode] ?? null;
@@ -158,10 +212,14 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
     startingRef.current = true;
     try {
       let rng = Math.random;
+      saverRef.current?.reset();
+      ticketIdRef.current = null;
+      rngCallsRef.current = 0;
       if (onStartSession) {
         const res = await onStartSession('default');
         if (!res?.ok) return;
-        if (res.seed) rng = createSeededRng(res.seed);
+        ticketIdRef.current = res.ticketId || null;
+        if (res.seed) rng = makeTrackedRng(res.seed, 0, rngCallsRef);
       }
       rngRef.current = rng;
       dirLogRef.current = [];
@@ -260,6 +318,8 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
           setIsNewBestTime(true);
           saveBestMap(BEST_TIMES_KEY, nextBestTimes);
         }
+        saverRef.current?.reset();
+        ticketIdRef.current = null;
         setStatus('OVER');
         onMatchEnd?.(finalScore >= 100, finalScore, { rle: encodeDirectionRle(dirLogRef.current) });
         return;
@@ -271,6 +331,17 @@ export default function SnakeGame({ onMatchEnd, onStartSession }) {
       };
       gameRef.current = nextGame;
       setGame(nextGame);
+      if (ticketIdRef.current) {
+        saverRef.current?.schedule({
+          mode: curMode,
+          game: nextGame,
+          dir: dirRef.current,
+          nextDir: nextDirRef.current,
+          seconds: secondsRef.current,
+          dirLog: dirLogRef.current.join(''),
+          rngCalls: rngCallsRef.current,
+        });
+      }
     }, speed);
 
     return () => clearInterval(interval);

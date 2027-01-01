@@ -405,6 +405,157 @@ export function createSoloHandler(deps: SoloHandlerDeps) {
         });
       }
 
+      if (action === 'get_active_sessions') {
+        const gameId = String(body?.gameId || '').trim().toLowerCase();
+        const ALL_GAMES = new Set([
+          'snake', '2048', 'minesweeper', 'sudoku', 'solitaire',
+          'wordle', 'path-to-doom', 'dots-and-boxes', 'chess', 'ludo',
+        ]);
+        if (!ALL_GAMES.has(gameId)) {
+          return jsonResponse(req, { ok: false, error: 'invalid_game' }, 400);
+        }
+        const nowDate = getNow();
+        const istDateKey = getIstDateKey(nowDate);
+        const { data, error } = await admin.rpc('solo_get_active_sessions', {
+          p_user_id: user.id,
+          p_game_id: gameId,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        if (!data.ok) {
+          return jsonResponse(req, data, 400);
+        }
+        const rawDaily = data.daily && typeof data.daily === 'object' ? (data.daily as Record<string, unknown>) : null;
+        const rawNonDaily = data.non_daily && typeof data.non_daily === 'object' ? (data.non_daily as Record<string, unknown>) : null;
+        const safeDaily = rawDaily
+          ? rawDaily.completed
+            ? {
+                found: true,
+                completed: true,
+                status: rawDaily.status,
+                dateKey: rawDaily.date_key ?? istDateKey,
+              }
+            : {
+                found: true,
+                completed: false,
+                ticketId: rawDaily.ticket_id,
+                mode: 'daily',
+                updatedAt: rawDaily.updated_at ?? null,
+                ...buildSafeResumePayload(
+                  gameId,
+                  {
+                    date_key: rawDaily.date_key ?? istDateKey,
+                    server_now: data.server_now ?? nowDate.toISOString(),
+                    resume_state: rawDaily.resume_state,
+                  },
+                  istDateKey,
+                  nowDate.toISOString()
+                ),
+                clientState:
+                  rawDaily.client_state && typeof rawDaily.client_state === 'object' && !Array.isArray(rawDaily.client_state)
+                    ? rawDaily.client_state
+                    : null,
+              }
+          : null;
+        const safeNonDaily = rawNonDaily
+          ? {
+              found: true,
+              ticketId: rawNonDaily.ticket_id,
+              mode: rawNonDaily.mode || 'default',
+              createdAt: rawNonDaily.created_at ?? null,
+              updatedAt: rawNonDaily.updated_at ?? null,
+              resumeState:
+                rawNonDaily.resume_state && typeof rawNonDaily.resume_state === 'object' && !Array.isArray(rawNonDaily.resume_state)
+                  ? rawNonDaily.resume_state
+                  : {},
+              clientState:
+                rawNonDaily.client_state && typeof rawNonDaily.client_state === 'object' && !Array.isArray(rawNonDaily.client_state)
+                  ? rawNonDaily.client_state
+                  : null,
+            }
+          : null;
+        return jsonResponse(req, {
+          ok: true,
+          dateKey: data.date_key ?? istDateKey,
+          serverNow: data.server_now ?? nowDate.toISOString(),
+          daily: safeDaily,
+          nonDaily: safeNonDaily,
+        });
+      }
+
+      if (action === 'save_client_state') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        const state = body?.state;
+        if (!ticketId || !state || typeof state !== 'object' || Array.isArray(state)) {
+          return jsonResponse(req, { ok: false, error: 'invalid_input' }, 400);
+        }
+        const { data, error } = await admin.rpc('solo_save_client_state', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+          p_client_state: state,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        return jsonResponse(req, data, data.ok ? 200 : 400);
+      }
+
+      if (action === 'abandon_ticket') {
+        const ticketId = typeof body?.ticketId === 'string' ? body.ticketId.trim() : '';
+        if (!ticketId) {
+          return jsonResponse(req, { ok: false, error: 'invalid_ticket' }, 400);
+        }
+        const { data, error } = await admin.rpc('solo_abandon_ticket', {
+          p_user_id: user.id,
+          p_ticket_id: ticketId,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        return jsonResponse(req, data, data.ok ? 200 : 400);
+      }
+
+      if (action === 'get_word_stats') {
+        const gameId = String(body?.gameId || '').trim().toLowerCase();
+        if (gameId !== 'wordle' && gameId !== 'path-to-doom') {
+          return jsonResponse(req, { ok: false, error: 'invalid_game' }, 400);
+        }
+        const { data, error } = await admin.rpc('solo_get_word_stats', {
+          p_user_id: user.id,
+          p_game_id: gameId,
+        });
+        if (error || !data) {
+          return jsonResponse(
+            req,
+            { ok: false, error: mapRpcError('solo-server', action, error) },
+            400
+          );
+        }
+        if (!data.ok) {
+          return jsonResponse(req, data, 400);
+        }
+        return jsonResponse(req, {
+          ok: true,
+          gameId: data.game_id ?? gameId,
+          stats: data.stats,
+          dailyMeta: data.daily_meta,
+          serverNow: data.server_now,
+        });
+      }
+
       if (action === 'get_active') {
         const gameId = String(body?.gameId || '').trim().toLowerCase();
         if (!['wordle', 'sudoku', 'path-to-doom'].includes(gameId)) {

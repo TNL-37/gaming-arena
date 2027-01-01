@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect, lazy, Suspense } from 'react'
 import { Link } from 'react-router-dom';
 import { TROPHY_ROWS } from '../data/games';
 import { playSound } from '../soundEngine';
+import { formatModeBadge } from '../cloudSave';
 
 const SnakeGame = lazy(() => import('../games/snake/SnakeGame'));
 const Game2048 = lazy(() => import('../games/game2048/Game2048'));
@@ -51,12 +52,204 @@ export default function GameShell({
   const [entered, setEntered] = useState(false);
   const [gameKey, setGameKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [sessionState, setSessionState] = useState({
+    key: null,
+    daily: null,
+    nonDaily: null,
+    selectedResume: null,
+    dismissedPrompt: false,
+    abandoning: false,
+    abandonError: '',
+  });
+  const [sessionNonce, setSessionNonce] = useState(0);
 
   const mountedRef = useRef(true);
   const pendingTicketRef = useRef(null);
   const hasSettledMatchRef = useRef(false);
   const signInTimerRef = useRef(null);
   const enteredNativeFsRef = useRef(false);
+
+  const shouldCheckSessions =
+    isCloudMode &&
+    !isGuest &&
+    lockState === 'ready' &&
+    Boolean(currentUserId) &&
+    Boolean(onSoloServerAction);
+  const sessionCheckKey = shouldCheckSessions
+    ? `${currentUserId}:${game.id}:${sessionNonce}`
+    : null;
+  const sessionsLoaded = !shouldCheckSessions || sessionState.key === sessionCheckKey;
+  const activeDaily = sessionsLoaded && sessionState.key === sessionCheckKey ? sessionState.daily : null;
+  const activeNonDaily = sessionsLoaded && sessionState.key === sessionCheckKey ? sessionState.nonDaily : null;
+  const hasActiveDaily = Boolean(activeDaily?.found && !activeDaily?.completed && activeDaily?.ticketId);
+  const completedDailyDate = activeDaily?.found && activeDaily?.completed ? (activeDaily.dateKey || null) : null;
+  const hasActiveNonDaily = Boolean(activeNonDaily?.found && activeNonDaily?.ticketId);
+  const selectedResume =
+    sessionState.key === sessionCheckKey ? sessionState.selectedResume : null;
+  const dismissedPrompt =
+    sessionState.key === sessionCheckKey ? sessionState.dismissedPrompt : false;
+
+  useEffect(() => {
+    if (!shouldCheckSessions || !sessionCheckKey || sessionState.key === sessionCheckKey) {
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.resolve(
+      onSoloServerAction({ action: 'get_active_sessions', gameId: game.id })
+    )
+      .then((res) => {
+        if (cancelled || !mountedRef.current) return;
+        const daily = res?.ok && res.daily ? res.daily : null;
+        const nonDaily = res?.ok && res.nonDaily ? res.nonDaily : null;
+        const dailyActive = Boolean(daily?.found && !daily?.completed && daily?.ticketId);
+        const nonDailyActive = Boolean(nonDaily?.found && nonDaily?.ticketId);
+        let autoSelected = null;
+        if (dailyActive && !nonDailyActive) {
+          autoSelected = {
+            kind: 'daily',
+            ticketId: daily.ticketId,
+            mode: 'daily',
+            dateKey: daily.dateKey || res?.dateKey || null,
+            resumeState: daily,
+            clientState: daily.clientState || null,
+          };
+          pendingTicketRef.current = Promise.resolve({
+            ok: true,
+            ticketId: daily.ticketId,
+            mode: 'daily',
+          });
+          hasSettledMatchRef.current = false;
+        }
+        setSessionState({
+          key: sessionCheckKey,
+          daily,
+          nonDaily,
+          selectedResume: autoSelected,
+          dismissedPrompt: false,
+          abandoning: false,
+          abandonError: '',
+        });
+      })
+      .catch(() => {
+        if (cancelled || !mountedRef.current) return;
+        setSessionState({
+          key: sessionCheckKey,
+          daily: null,
+          nonDaily: null,
+          selectedResume: null,
+          dismissedPrompt: false,
+          abandoning: false,
+          abandonError: '',
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldCheckSessions, sessionCheckKey, sessionState.key, onSoloServerAction, game.id]);
+
+  const handleContinueDaily = useCallback(() => {
+    if (!activeDaily?.ticketId) return;
+    pendingTicketRef.current = Promise.resolve({
+      ok: true,
+      ticketId: activeDaily.ticketId,
+      mode: 'daily',
+    });
+    hasSettledMatchRef.current = false;
+    setEntered(true);
+    setRewardBanner(null);
+    setEntryError('');
+    setSessionState((prev) => ({
+      ...prev,
+      selectedResume: {
+        kind: 'daily',
+        ticketId: activeDaily.ticketId,
+        mode: 'daily',
+        dateKey: activeDaily.dateKey || null,
+        resumeState: activeDaily,
+        clientState: activeDaily.clientState || null,
+      },
+      dismissedPrompt: true,
+      abandonError: '',
+    }));
+    setGameKey((k) => k + 1);
+  }, [activeDaily]);
+
+  const handleContinueNonDaily = useCallback(() => {
+    if (!activeNonDaily?.ticketId) return;
+    const m = String(activeNonDaily.mode || 'default').toLowerCase();
+    pendingTicketRef.current = Promise.resolve({
+      ok: true,
+      ticketId: activeNonDaily.ticketId,
+      mode: m,
+    });
+    hasSettledMatchRef.current = false;
+    setEntered(true);
+    setRewardBanner(null);
+    setEntryError('');
+    setSessionState((prev) => ({
+      ...prev,
+      selectedResume: {
+        kind: 'non_daily',
+        ticketId: activeNonDaily.ticketId,
+        mode: m,
+        resumeState: activeNonDaily.resumeState || {},
+        clientState: activeNonDaily.clientState || null,
+      },
+      dismissedPrompt: true,
+      abandonError: '',
+    }));
+    setGameKey((k) => k + 1);
+  }, [activeNonDaily]);
+
+  const handleStartNewInstead = useCallback(async () => {
+    if (!activeNonDaily?.ticketId || !onSoloServerAction) return;
+    setSessionState((prev) => ({ ...prev, abandoning: true, abandonError: '' }));
+    const res = await Promise.resolve(
+      onSoloServerAction({ action: 'abandon_ticket', ticketId: activeNonDaily.ticketId })
+    ).catch(() => ({ ok: false, error: 'network_error' }));
+    if (!mountedRef.current) return;
+    if (!res?.ok) {
+      setSessionState((prev) => ({
+        ...prev,
+        abandoning: false,
+        abandonError: 'Could not discard previous game. Please try again.',
+      }));
+      return;
+    }
+    try {
+      localStorage.removeItem(`gaming_arena_local_match_v1:${currentUserId || 'guest'}:${game.id}`);
+    } catch {
+      // Ignore storage errors
+    }
+    let nextDailyResume = null;
+    if (hasActiveDaily && activeDaily?.ticketId) {
+      nextDailyResume = {
+        kind: 'daily',
+        ticketId: activeDaily.ticketId,
+        mode: 'daily',
+        dateKey: activeDaily.dateKey || null,
+        resumeState: activeDaily,
+        clientState: activeDaily.clientState || null,
+      };
+      pendingTicketRef.current = Promise.resolve({
+        ok: true,
+        ticketId: activeDaily.ticketId,
+        mode: 'daily',
+      });
+    } else {
+      pendingTicketRef.current = null;
+    }
+    hasSettledMatchRef.current = false;
+    setSessionState((prev) => ({
+      ...prev,
+      nonDaily: null,
+      selectedResume: nextDailyResume,
+      dismissedPrompt: true,
+      abandoning: false,
+      abandonError: '',
+    }));
+    setGameKey((k) => k + 1);
+  }, [activeNonDaily, activeDaily, hasActiveDaily, onSoloServerAction, currentUserId, game.id]);
 
   const handleLockedSignIn = useCallback(() => {
     playSound('locked');
@@ -371,6 +564,9 @@ export default function GameShell({
     entryCost: game.cost,
     canAfford: coins >= game.cost,
     isGuest,
+    resumeData: selectedResume,
+    completedDailyDate,
+    resumeHandled: shouldCheckSessions,
   };
 
   const onlineProps = {
@@ -552,6 +748,8 @@ export default function GameShell({
           onClick={() => {
             setTicketErrorMsg('');
             setEntered(false);
+            pendingTicketRef.current = null;
+            setSessionNonce((n) => n + 1);
             setGameKey((k) => k + 1);
           }}
           style={{ borderColor: '#facc15', color: '#facc15' }}
@@ -566,7 +764,19 @@ export default function GameShell({
   );
 
   const waitingForRoomCheck = isCloudMode && game.mode === 'multi' && !activeRoomsLoaded;
-  const showGame = entered || Boolean(activeRoom) || (lockState === 'ready' && coins >= game.cost);
+  const waitingForSessionCheck = shouldCheckSessions && !sessionsLoaded && !activeRoom;
+  const showResumePrompt =
+    sessionsLoaded &&
+    !activeRoom &&
+    !selectedResume &&
+    !dismissedPrompt &&
+    hasActiveNonDaily;
+  const showGame =
+    entered ||
+    Boolean(activeRoom) ||
+    Boolean(selectedResume) ||
+    hasActiveDaily ||
+    (lockState === 'ready' && coins >= game.cost);
   const trophyRule = TROPHY_ROWS.find(
     (row) => row.game.toLowerCase() === game.title.toLowerCase()
   );
@@ -660,8 +870,73 @@ export default function GameShell({
           ? renderLockCard()
           : ticketErrorMsg
             ? renderTicketErrorCard()
-            : waitingForRoomCheck
-              ? renderLoadingCard('CHECKING ACTIVE MATCH...')
+            : waitingForRoomCheck || waitingForSessionCheck
+              ? renderLoadingCard('CHECKING SAVED GAME...')
+              : showResumePrompt
+                ? (
+                    <div className="lock-card" style={{ borderColor: game.color }}>
+                      <div style={{ fontSize: '42px', marginBottom: '10px' }}>{game.icon}</div>
+                      <h2
+                        style={{
+                          fontFamily: 'var(--font-pixel)',
+                          fontSize: 'clamp(12px, 2.8vw, 15px)',
+                          lineHeight: 1.4,
+                          color: game.color,
+                          marginBottom: '10px',
+                        }}
+                      >
+                        UNFINISHED GAME FOUND
+                      </h2>
+                      <p
+                        style={{
+                          color: '#cbd5e1',
+                          fontSize: 'clamp(17px, 3.5vw, 19px)',
+                          lineHeight: 1.4,
+                          marginBottom: '18px',
+                        }}
+                      >
+                        {hasActiveDaily
+                          ? `Today\u2019s DAILY challenge is in progress (continue only), and you also have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game.`
+                          : `You have an unfinished ${formatModeBadge(activeNonDaily?.mode)} game saved on your account.`}
+                      </p>
+                      {sessionState.abandonError && (
+                        <p style={{ color: '#fda4af', fontSize: '15px', marginBottom: '12px' }}>
+                          {sessionState.abandonError}
+                        </p>
+                      )}
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {hasActiveDaily && (
+                          <button
+                            type="button"
+                            className="pixel-btn"
+                            style={{ '--card-color': '#c084fc', padding: '12px 18px' }}
+                            disabled={sessionState.abandoning}
+                            onClick={handleContinueDaily}
+                          >
+                            CONTINUE TODAY&apos;S DAILY
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pixel-btn"
+                          style={{ '--card-color': '#22c55e', padding: '12px 18px' }}
+                          disabled={sessionState.abandoning}
+                          onClick={handleContinueNonDaily}
+                        >
+                          CONTINUE {formatModeBadge(activeNonDaily?.mode)}
+                        </button>
+                        <button
+                          type="button"
+                          className="pixel-tab"
+                          style={{ borderColor: '#facc15', color: '#facc15' }}
+                          disabled={sessionState.abandoning}
+                          onClick={handleStartNewInstead}
+                        >
+                          {sessionState.abandoning ? 'DISCARDING...' : 'START NEW GAME'}
+                        </button>
+                      </div>
+                    </div>
+                  )
               : !showGame
                 ? renderInsufficientCoinsCard()
                 : (

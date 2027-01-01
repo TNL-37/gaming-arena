@@ -1,3 +1,4 @@
+import { createCloudStateSaver } from '../../cloudSave';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { saveLocalMatch, loadLocalMatch, clearLocalMatch } from '../../localMatchStorage';
 import { Chess } from 'chess.js';
@@ -75,11 +76,44 @@ export default function ChessGame({
   onActiveRoomChange,
   onSyncWallet,
   isGuest = false,
+  resumeData = null,
 }) {
   const hasInitialOnline =
     initialRoom && (initialRoom.status === 'waiting' || initialRoom.status === 'playing');
+  const initRs = !hasInitialOnline && resumeData?.ticketId ? (resumeData.resumeState || null) : null;
+  const initCs = !hasInitialOnline && resumeData?.ticketId ? (resumeData.clientState || null) : null;
+  const initIsServerBot = Boolean(
+    initRs &&
+    String(resumeData.mode || '').toLowerCase() !== 'local_pvp' &&
+    typeof initRs.fen === 'string' &&
+    initRs.fen
+  );
+  const initIsCloudPvp = Boolean(
+    initCs &&
+    String(resumeData.mode || '').toLowerCase() === 'local_pvp' &&
+    initCs.phase === 'PLAYING' &&
+    typeof initCs.fen === 'string' &&
+    initCs.fen
+  );
+  const initBotHist = initIsServerBot && Array.isArray(initRs.history) ? initRs.history : [];
+  const initLocalData = initIsServerBot
+    ? {
+        phase: 'PLAYING',
+        mode: 'bot',
+        difficulty: initRs.difficulty || 'medium',
+        playerColor: initRs.playerColor === 'b' ? 'b' : 'w',
+        colorChoice: initRs.playerColor === 'b' ? 'b' : 'w',
+        fen: initRs.fen,
+        lastMove: initRs.lastMove || null,
+        history: initBotHist,
+      }
+    : initIsCloudPvp
+      ? initCs
+      : null;
+
   const [initialLocal] = useState(() => {
     if (hasInitialOnline) return null;
+    if (initLocalData) return initLocalData;
     const saved = loadLocalMatch('chess', propUserId);
     return saved?.phase === 'PLAYING' ? saved : null;
   });
@@ -116,12 +150,39 @@ export default function ChessGame({
     initialLocal && Array.isArray(initialLocal.history) ? initialLocal.history : []
   );
   const [result, setResult] = useState(null);
-  const [soloTicketId, setSoloTicketId] = useState(null);
+  const [soloTicketId, setSoloTicketId] = useState(() => (initIsServerBot ? resumeData.ticketId : null));
   const [soloBusy, setSoloBusy] = useState(false);
   const [soloError, setSoloError] = useState('');
-  const soloTicketIdRef = useRef(null);
-  const soloPlyRef = useRef(0);
+  const soloTicketIdRef = useRef(initIsServerBot ? resumeData.ticketId : null);
+  const soloPlyRef = useRef(
+    initIsServerBot
+      ? (Number.isInteger(initRs.ply) ? initRs.ply : initBotHist.length)
+      : 0
+  );
+  const localTicketIdRef = useRef(initIsCloudPvp ? resumeData.ticketId : null);
+  const pvpSaverRef = useRef(null);
   const onSoloServerActionRef = useRef(onSoloServerAction);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => localTicketIdRef.current,
+      { debounceMs: 350 }
+    );
+    pvpSaverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      pvpSaverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
 
   // Online multiplayer state
   const [fetchedUserId, setFetchedUserId] = useState(null);
@@ -191,7 +252,11 @@ export default function ChessGame({
   useEffect(() => {
     if (mode === 'online' || soloTicketId) return;
     if (phase === 'PLAYING') {
-      saveLocalMatch('chess', currentUserId, { phase, mode, difficulty, playerColor, colorChoice, fen, lastMove, history });
+      const snap = { phase, mode, difficulty, playerColor, colorChoice, fen, lastMove, history };
+      saveLocalMatch('chess', currentUserId, snap);
+      if (mode === 'pvp' && localTicketIdRef.current) {
+        pvpSaverRef.current?.schedule(snap);
+      }
     } else if (phase === 'OVER' || phase === 'SETUP') {
       clearLocalMatch('chess', currentUserId);
     }
@@ -407,6 +472,8 @@ export default function ChessGame({
       return;
     }
     clearSoloBotState();
+    pvpSaverRef.current?.reset();
+    localTicketIdRef.current = null;
     const matchMode = mode === 'pvp' ? 'local_pvp' : `bot_${difficulty}`;
     let startRes = null;
     let serverColor = null;
@@ -414,6 +481,7 @@ export default function ChessGame({
       const res = await onStartSession(matchMode, { colorChoice });
       if (!res?.ok) return;
       startRes = res;
+      if (mode === 'pvp') localTicketIdRef.current = res.ticketId || null;
       if (res.playerColor === 'w' || res.playerColor === 'b') serverColor = res.playerColor;
     }
     if (mode === 'bot') {
@@ -449,6 +517,8 @@ export default function ChessGame({
     (nextChess, fullHistory = history, colorOverride = playerColor) => {
       const status = getChessStatus(nextChess);
       if (!status.isOver) return false;
+      pvpSaverRef.current?.reset();
+      localTicketIdRef.current = null;
       setResult(status);
       setPhase('OVER');
       clearSoloBotState();

@@ -1,4 +1,4 @@
-import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
+import { makeTrackedRng, createCloudStateSaver } from '../../cloudSave';
 import { isGuestStorageMode } from '../../localMatchStorage';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -36,30 +36,76 @@ function loadHighScore() {
   }
 }
 
-export default function Game2048({ onMatchEnd, onStartSession }) {
-  const [board, setBoard] = useState(() => initBoard());
-  const [score, setScore] = useState(0);
+export default function Game2048({ onMatchEnd, onStartSession, onSoloServerAction = null, isGuest = false, resumeData = null }) {
+  const initCs = resumeData?.ticketId ? (resumeData.clientState || null) : null;
+  const initHasTicket = Boolean(resumeData?.ticketId);
+  const initHasSave = Boolean(initHasTicket && initCs && Array.isArray(initCs.board) && initCs.board.length === 4);
+  const initSeed = resumeData?.resumeState?.seed || null;
+  const initRngCalls = initHasSave ? Math.max(0, Math.floor(Number(initCs.rngCalls) || 0)) : 0;
+
+  const [board, setBoard] = useState(() => (initHasSave ? initCs.board : initBoard()));
+  const [score, setScore] = useState(() => (initHasSave ? Math.max(0, Number(initCs.score) || 0) : 0));
   const [highScore, setHighScore] = useState(() => loadHighScore());
   const [status, setStatus] = useState('PLAYING'); // PLAYING | WON | OVER
-  const [keepPlaying, setKeepPlaying] = useState(false);
+  const [keepPlaying, setKeepPlaying] = useState(() => Boolean(initHasSave && initCs.keepPlaying));
   const pointerIdRef = useRef(null);
   const swipeOriginRef = useRef(null);
   const swipeConsumedRef = useRef(false);
-  const didConsumeInitialRef = useRef(false);
+  const didConsumeInitialRef = useRef(initHasTicket);
   const startingRef = useRef(false);
   const rngRef = useRef(Math.random);
-  const moveLogRef = useRef([]);
+  const rngCallsRef = useRef(initRngCalls);
+  const ticketIdRef = useRef(initHasTicket ? resumeData.ticketId : null);
+  const moveLogRef = useRef(initHasSave && typeof initCs.moves === 'string' ? Array.from(initCs.moves) : []);
+  const saverRef = useRef(null);
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRef.current || !initHasTicket) return;
+    hydratedRef.current = true;
+    if (initHasSave) {
+      rngRef.current = makeTrackedRng(initSeed, initRngCalls, rngCallsRef);
+    } else if (initSeed) {
+      rngRef.current = makeTrackedRng(initSeed, 0, rngCallsRef);
+      setBoard(initBoard(rngRef.current));
+    }
+  }, [initHasTicket, initHasSave, initSeed, initRngCalls]);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 400 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
 
   // Consume the HomeHub entry ticket on first mount so mid-game RESTART charges properly
   const beginSeededGame = useCallback(async () => {
     if (startingRef.current) return;
     startingRef.current = true;
     try {
+      saverRef.current?.reset();
+      ticketIdRef.current = null;
+      rngCallsRef.current = 0;
       moveLogRef.current = [];
       if (onStartSession) {
         const res = await onStartSession('default');
         if (!res?.ok) return;
-        rngRef.current = res.seed ? createSeededRng(res.seed) : Math.random;
+        ticketIdRef.current = res.ticketId || null;
+        rngRef.current = res.seed ? makeTrackedRng(res.seed, 0, rngCallsRef) : Math.random;
       } else {
         rngRef.current = Math.random;
       }
@@ -107,13 +153,25 @@ export default function Game2048({ onMatchEnd, onStartSession }) {
       }
 
       if (!keepPlaying && has2048(withNewTile)) {
+        saverRef.current?.reset();
+        ticketIdRef.current = null;
         setStatus('WON');
         onMatchEnd?.(true, nextScore, { moves: moveLogRef.current.join('') });
       } else if (!canMove(withNewTile)) {
+        saverRef.current?.reset();
+        ticketIdRef.current = null;
         setStatus('OVER');
         if (!keepPlaying) {
           onMatchEnd?.(false, nextScore, { moves: moveLogRef.current.join('') });
         }
+      } else if (ticketIdRef.current) {
+        saverRef.current?.schedule({
+          board: withNewTile,
+          score: nextScore,
+          keepPlaying,
+          moves: moveLogRef.current.join(''),
+          rngCalls: rngCallsRef.current,
+        });
       }
     },
     [board, score, highScore, status, keepPlaying, onMatchEnd]

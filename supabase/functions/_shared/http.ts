@@ -57,7 +57,9 @@ export function logEvent(
 
 const KNOWN_ERROR_CODES = new Set([
   'account_banned',
+  'cannot_abandon_daily',
   'chat_muted',
+  'state_too_large',
   'already_rolled',
   'already_left',
   'daily_already_completed',

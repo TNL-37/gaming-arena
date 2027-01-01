@@ -1,3 +1,4 @@
+import { createCloudStateSaver } from '../../cloudSave';
 import { createSeededRng } from '../../../supabase/functions/_shared/seededRng.js';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ResultModal from '../../components/ResultModal';
@@ -81,17 +82,61 @@ const slotResetStyle = {
   display: 'block',
 };
 
-export default function SolitaireGame({ onMatchEnd, onStartSession }) {
-  const [game, setGame] = useState(dealGame);
-  const [selected, setSelected] = useState(null);
-  const [moves, setMoves] = useState(0);
+export default function SolitaireGame({ onMatchEnd, onStartSession, onSoloServerAction = null, isGuest = false, resumeData = null }) {
+  const initCs = resumeData?.ticketId ? (resumeData.clientState || null) : null;
+  const initSeed = resumeData?.resumeState?.seed || null;
+  const initHasTicket = Boolean(resumeData?.ticketId);
+  const initHasSave = Boolean(
+    initHasTicket &&
+    initCs?.game &&
+    Array.isArray(initCs.game.foundations) &&
+    Array.isArray(initCs.game.tableau)
+  );
+  const initMoveLog = initHasSave && Array.isArray(initCs.moveLog) ? initCs.moveLog : [];
 
-  const hasTicketRef = useRef(false);
-  const hasMadeMoveRef = useRef(false);
-  const moveLogRef = useRef([]);
-  const didInitRef = useRef(false);
+  const [game, setGame] = useState(() => (initHasSave ? initCs.game : dealGame()));
+  const [selected, setSelected] = useState(null);
+  const [moves, setMoves] = useState(() => (initHasSave ? Math.max(0, Number(initCs.moves) || 0) : 0));
+
+  const hasTicketRef = useRef(initHasTicket);
+  const ticketIdRef = useRef(initHasTicket ? resumeData.ticketId : null);
+  const hasMadeMoveRef = useRef(initHasSave && initMoveLog.length > 0);
+  const moveLogRef = useRef(initMoveLog);
+  const didInitRef = useRef(initHasTicket);
+  const saverRef = useRef(null);
+  const hydratedSeedRef = useRef(false);
 
   const won = game.foundations.every((f) => f.length === 13);
+
+  useEffect(() => {
+    const saver = createCloudStateSaver(
+      isGuest ? null : onSoloServerAction,
+      () => ticketIdRef.current,
+      { debounceMs: 400 }
+    );
+    saverRef.current = saver;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') saver.flush();
+    };
+    const onHide = () => saver.flush();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      saver.flush();
+      saverRef.current = null;
+    };
+  }, [onSoloServerAction, isGuest]);
+
+  useEffect(() => {
+    if (!ticketIdRef.current || !hasMadeMoveRef.current || won) return;
+    saverRef.current?.schedule({
+      game,
+      moves,
+      moveLog: moveLogRef.current,
+    });
+  }, [game, moves, won]);
 
   const dealSeededGame = (seed) => {
     const rng = seed ? createSeededRng(seed) : Math.random;
@@ -129,12 +174,15 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
   };
 
   const resetGame = useCallback(async () => {
+    saverRef.current?.reset();
+    ticketIdRef.current = null;
     moveLogRef.current = [];
     let seed = null;
     if (onStartSession) {
       const res = await onStartSession('default');
       if (!res?.ok) return;
       seed = res.seed || null;
+      ticketIdRef.current = res.ticketId || null;
       hasTicketRef.current = true;
     }
     hasMadeMoveRef.current = false;
@@ -142,6 +190,13 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
     setSelected(null);
     setMoves(0);
   }, [onStartSession]);
+
+  useEffect(() => {
+    if (initHasTicket && !initHasSave && initSeed && !hydratedSeedRef.current) {
+      hydratedSeedRef.current = true;
+      setGame(dealSeededGame(initSeed));
+    }
+  }, [initHasTicket, initHasSave, initSeed]);
 
   useEffect(() => {
     if (didInitRef.current || !onStartSession) return;
@@ -205,6 +260,8 @@ export default function SolitaireGame({ onMatchEnd, onStartSession }) {
     setMoves((m) => m + 1);
 
     if (nextFoundations.every((f) => f.length === 13)) {
+      saverRef.current?.reset();
+      ticketIdRef.current = null;
       hasTicketRef.current = false;
       hasMadeMoveRef.current = false;
       onMatchEnd?.(true, null, { moves: moveLogRef.current });
